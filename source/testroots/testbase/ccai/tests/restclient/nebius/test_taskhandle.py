@@ -18,6 +18,8 @@ import requests_mock as rm_module
 
 from ccai.errors.exceptions import SemanticError
 
+from ccai.interfaces.itaskhandle import TaskResult, TaskState
+
 from ccai.restclient.nebius.model.nebiustaskhandle import NebiusTaskHandle
 
 from .testsupport import (
@@ -37,8 +39,9 @@ def test_task_handle_rejects_empty_operation_id():
 
 def test_wait_reaches_done_after_running_states():
     """
-        ``wait`` polls through RUNNING states then returns the DONE
-        terminal result.
+        ``wait`` polls through RUNNING states then returns a SUCCEEDED
+        :class:`TaskResult` for the DONE terminal status; the raw operation
+        record stays on ``handle.last_result``.
     """
     client = make_client()
     handle = NebiusTaskHandle(operation_id="op-1", client=client)
@@ -54,15 +57,21 @@ def test_wait_reaches_done_after_running_states():
 
         result = handle.wait(aspects=client.aspects)
 
-    assert result.status == "DONE"
-    assert result.resource_id == "vm-99"
+    assert isinstance(result, TaskResult)
+    assert result.task_id == "op-1"
+    assert result.state == TaskState.SUCCEEDED
+    assert result.error is None
+    assert result.payload == {"resource_id": "vm-99"}
+    assert handle.last_result.status == "DONE"
+    assert handle.last_result.resource_id == "vm-99"
     assert handle.is_done() is True
     return
 
 
 def test_wait_terminates_on_failed():
     """
-        ``wait`` terminates on a FAILED status.
+        ``wait`` terminates on a FAILED status and returns a FAILED
+        :class:`TaskResult` carrying the error text.
     """
     client = make_client()
     handle = NebiusTaskHandle(operation_id="op-2", client=client)
@@ -74,8 +83,10 @@ def test_wait_terminates_on_failed():
 
         result = handle.wait(aspects=client.aspects)
 
-    assert result.status == "FAILED"
+    assert result.state == TaskState.FAILED
     assert result.error == "capacity exhausted"
+    assert handle.last_result.status == "FAILED"
+    assert handle.last_result.error == "capacity exhausted"
     return
 
 
@@ -98,7 +109,8 @@ def test_wait_times_out_when_never_terminal():
 
 def test_done_flag_without_explicit_status():
     """
-        A raw payload with ``done=True`` and no error normalises to DONE.
+        A raw payload with ``done=True`` and no error normalises to DONE,
+        which ``wait`` reports as a SUCCEEDED :class:`TaskResult`.
     """
     client = make_client()
     handle = NebiusTaskHandle(operation_id="op-4", client=client)
@@ -110,6 +122,8 @@ def test_done_flag_without_explicit_status():
 
         result = handle.wait(aspects=client.aspects)
 
-    assert result.status == "DONE"
-    assert result.resource_id == "disk-7"
+    assert result.state == TaskState.SUCCEEDED
+    assert result.payload == {"resource_id": "disk-7"}
+    assert handle.last_result.status == "DONE"
+    assert handle.last_result.resource_id == "disk-7"
     return

@@ -20,7 +20,7 @@ from ccai.errors.exceptions import SemanticError
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
-    AspectsNebius, DEFAULT_NEBIUS_ASPECTS
+    AspectsNebius
 )
 from ccai.restclient.nebius.nebiusurl import compose_leaf
 from ccai.restclient.nebius.apigroups.groupsupport import (
@@ -45,13 +45,14 @@ class PlacementGroupsGroup(RestApiGroup):
     BASE_LEAF = "/v1"
 
     def list(self, *, project_id: str,
-             aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+             aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusPlacementGroup]:
         """
             List every placement group anchored to a project.
 
             :param project_id: The Nebius project identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A list of :class:`NebiusPlacementGroup` models.
 
@@ -62,6 +63,8 @@ class PlacementGroupsGroup(RestApiGroup):
 
         client = self.client
         leaf = "/v1/placement-groups"
+
+        aspects = self.client.resolve_aspects(aspects=aspects)
 
         def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
             params: Dict[str, str] = {
@@ -85,14 +88,15 @@ class PlacementGroupsGroup(RestApiGroup):
         return rtnval
 
     def find_by_name(self, *, project_id: str, name: str,
-                     aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                     aspects: Optional[AspectsNebius] = None
                      ) -> Optional[NebiusPlacementGroup]:
         """
             Find a placement group by name within a project.
 
             :param project_id: The Nebius project identifier.
             :param name: The placement-group name to match.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The matching :class:`NebiusPlacementGroup`, or
                 ``None``.
@@ -106,7 +110,7 @@ class PlacementGroupsGroup(RestApiGroup):
         return rtnval
 
     def create(self, *, spec: NebiusPlacementGroupSpec,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+               aspects: Optional[AspectsNebius] = None
                ) -> NebiusPlacementGroup:
         """
             Create an IB-enabled placement group idempotently.
@@ -115,7 +119,8 @@ class PlacementGroupsGroup(RestApiGroup):
             project is returned unchanged.
 
             :param spec: The :class:`NebiusPlacementGroupSpec` payload.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The created or pre-existing
                 :class:`NebiusPlacementGroup`.
@@ -142,12 +147,13 @@ class PlacementGroupsGroup(RestApiGroup):
         return rtnval
 
     def delete(self, *, placement_group_id: str,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS) -> None:
+               aspects: Optional[AspectsNebius] = None) -> None:
         """
             Delete a placement group.  A 404 is treated as already-removed.
 
             :param placement_group_id: The Nebius placement-group id.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: ``None``.
 

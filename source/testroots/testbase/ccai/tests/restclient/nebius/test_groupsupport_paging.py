@@ -18,9 +18,8 @@ from ccai import testbase
 
 from typing import Any, Dict, List, Optional
 
-from ccai.errors.exceptions import SemanticError
-
 from ccai.restclient.nebius.apigroups.groupsupport import iter_pages
+from ccai.restclient.nebius.exceptions.nebiusexceptions import NebiusApiError
 
 
 def test_iter_pages_terminates_on_empty_cursor():
@@ -47,13 +46,15 @@ def test_iter_pages_terminates_on_empty_cursor():
 
 def test_iter_pages_raises_on_cursor_cycle():
     """
-        A repeated cursor token must raise :class:`SemanticError` rather
-        than loop forever (audit RC-H3).
+        A repeated cursor token must raise :class:`NebiusApiError` rather
+        than loop forever (audit RC-H3).  The repeated token comes from the
+        server, so it is a remote failure and not misuse of the client
+        (MYT-447, decision D36).
     """
     def fetch_page(cursor: Optional[str]) -> Dict[str, Any]:
         page = {"items": [{"id": "x"}], "next_page_token": "stuck"}
         return page
 
-    with testbase.raises(SemanticError):
+    with testbase.raises(NebiusApiError):
         list(iter_pages(fetch_page=fetch_page))
     return

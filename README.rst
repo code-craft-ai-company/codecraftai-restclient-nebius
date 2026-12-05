@@ -16,7 +16,7 @@ Highlights
 - Instance and storage lifecycle — instance launch/inspect/terminate, disk provisioning and attachment.
 - Placement groups and shared filesystems — placement-group creation with interconnect kind, plus native shared-filesystem provisioning and mount-target management.
 - Typed task handles — long-running operations return typed ``NebiusTaskHandle`` instances for the provisioner's verify stage.
-- Aspects-driven transport — every behaviour-bearing call accepts ``aspects: AspectsRest = DEFAULT_NEBIUS_ASPECTS``; credentials enter as typed ``NebiusServiceAccountCredential`` instances from ``codecraftai-credentials``.
+- Aspects-driven transport — every behaviour-bearing call accepts ``aspects: Optional[AspectsNebius] = None`` (``None`` applies the constructor's aspects, default ``DEFAULT_NEBIUS_ASPECTS``); credentials enter as typed ``NebiusServiceAccountCredential`` instances from ``codecraftai-credentials``.
 
 Repository Structure
 ====================

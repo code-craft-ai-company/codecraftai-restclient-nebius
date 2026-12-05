@@ -20,7 +20,7 @@ from ccai.errors.exceptions import SemanticError
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
-    AspectsNebius, DEFAULT_NEBIUS_ASPECTS
+    AspectsNebius
 )
 from ccai.restclient.nebius.nebiusurl import compose_leaf
 from ccai.restclient.nebius.apigroups.disksgroup import _operation_id_of
@@ -28,6 +28,9 @@ from ccai.restclient.nebius.apigroups.groupsupport import (
     collect_pages, is_not_found, raise_for_status
 )
 from ccai.restclient.nebius.model.nebiusfilesystem import NebiusFilesystem
+from ccai.restclient.nebius.model.nebiusoperationresult import (
+    NebiusOperationResult
+)
 from ccai.restclient.nebius.model.nebiustaskhandle import NebiusTaskHandle
 from ccai.restclient.nebius.specs.nebiusfilesystemspec import (
     NebiusFilesystemSpec
@@ -44,13 +47,14 @@ class FilesystemsGroup(RestApiGroup):
     BASE_LEAF = "/v1"
 
     def list(self, *, project_id: str,
-             aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+             aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusFilesystem]:
         """
             List every shared filesystem anchored to a project.
 
             :param project_id: The Nebius project identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A list of :class:`NebiusFilesystem` models.
 
@@ -61,6 +65,8 @@ class FilesystemsGroup(RestApiGroup):
 
         client = self.client
         leaf = "/v1/file-storages"
+
+        aspects = self.client.resolve_aspects(aspects=aspects)
 
         def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
             params: Dict[str, str] = {
@@ -83,14 +89,15 @@ class FilesystemsGroup(RestApiGroup):
         return rtnval
 
     def find_by_name(self, *, project_id: str, name: str,
-                     aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                     aspects: Optional[AspectsNebius] = None
                      ) -> Optional[NebiusFilesystem]:
         """
             Find a shared filesystem by name within a project.
 
             :param project_id: The Nebius project identifier.
             :param name: The filesystem name to match.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The matching :class:`NebiusFilesystem`, or ``None``.
         """
@@ -103,13 +110,14 @@ class FilesystemsGroup(RestApiGroup):
         return rtnval
 
     def get(self, *, filesystem_id: str,
-            aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+            aspects: Optional[AspectsNebius] = None
             ) -> NebiusFilesystem:
         """
             Retrieve a single shared filesystem by identifier.
 
             :param filesystem_id: The Nebius filesystem identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A :class:`NebiusFilesystem` model.
 
@@ -128,16 +136,18 @@ class FilesystemsGroup(RestApiGroup):
         return rtnval
 
     def create(self, *, spec: NebiusFilesystemSpec,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+               aspects: Optional[AspectsNebius] = None
                ) -> Tuple[NebiusFilesystem, NebiusTaskHandle]:
         """
             Create a shared filesystem idempotently.
 
             An existing filesystem of the same name in the same project is
-            returned with a task handle that is already complete-pollable.
+            returned with a task handle that is already complete (there is
+            no operation to poll; ``wait`` returns at once).
 
             :param spec: The :class:`NebiusFilesystemSpec` payload.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A tuple of the :class:`NebiusFilesystem` record and
                 a :class:`NebiusTaskHandle`.
@@ -146,8 +156,11 @@ class FilesystemsGroup(RestApiGroup):
                                      name=spec.name, aspects=aspects)
         client = self.client
         if existing is not None:
+            completed = NebiusOperationResult(id=existing.id, done=True,
+                                              status="DONE",
+                                              resource_id=existing.id)
             handle = NebiusTaskHandle(operation_id=existing.id,
-                                      client=client)
+                                      client=client, result=completed)
             rtnval = (existing, handle)
             return rtnval
 
@@ -172,13 +185,14 @@ class FilesystemsGroup(RestApiGroup):
         return rtnval
 
     def delete(self, *, filesystem_id: str,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS) -> None:
+               aspects: Optional[AspectsNebius] = None) -> None:
         """
             Delete a shared filesystem.  A 404 is treated as
             already-removed.
 
             :param filesystem_id: The Nebius filesystem identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: ``None``.
 

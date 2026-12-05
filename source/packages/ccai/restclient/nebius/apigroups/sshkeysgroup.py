@@ -19,7 +19,7 @@ from ccai.errors.exceptions import SemanticError
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
-    AspectsNebius, DEFAULT_NEBIUS_ASPECTS
+    AspectsNebius
 )
 from ccai.restclient.nebius.nebiusurl import compose_leaf
 from ccai.restclient.nebius.apigroups.groupsupport import (
@@ -38,17 +38,20 @@ class SshKeysGroup(RestApiGroup):
     BASE_LEAF = "/v1"
 
     def list(self, *,
-             aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+             aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusSshKey]:
         """
             List every registered SSH key.
 
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A list of :class:`NebiusSshKey` models.
         """
         client = self.client
         leaf = "/v1/ssh-keys"
+
+        aspects = self.client.resolve_aspects(aspects=aspects)
 
         def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
             params: Dict[str, str] = {"page_size": str(aspects.page_size)}
@@ -68,13 +71,14 @@ class SshKeysGroup(RestApiGroup):
         return rtnval
 
     def find_by_name(self, *, name: str,
-                     aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                     aspects: Optional[AspectsNebius] = None
                      ) -> Optional[NebiusSshKey]:
         """
             Find a registered SSH key by name.
 
             :param name: The SSH-key name to match.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The matching :class:`NebiusSshKey`, or ``None``.
         """
@@ -87,7 +91,7 @@ class SshKeysGroup(RestApiGroup):
         return rtnval
 
     def register(self, *, name: str, public_key: str,
-                 aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                 aspects: Optional[AspectsNebius] = None
                  ) -> NebiusSshKey:
         """
             Register an SSH key idempotently.
@@ -96,7 +100,8 @@ class SshKeysGroup(RestApiGroup):
 
             :param name: The name to register the key under.
             :param public_key: The OpenSSH-format public-key material.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The created or pre-existing :class:`NebiusSshKey`.
 
@@ -119,12 +124,13 @@ class SshKeysGroup(RestApiGroup):
         return rtnval
 
     def delete(self, *, key_id: str,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS) -> None:
+               aspects: Optional[AspectsNebius] = None) -> None:
         """
             Delete an SSH key.  A 404 is treated as already-removed.
 
             :param key_id: The Nebius SSH-key identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: ``None``.
 

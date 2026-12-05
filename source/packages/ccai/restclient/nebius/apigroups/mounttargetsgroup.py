@@ -20,7 +20,7 @@ from ccai.errors.exceptions import SemanticError
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
-    AspectsNebius, DEFAULT_NEBIUS_ASPECTS
+    AspectsNebius
 )
 from ccai.restclient.nebius.nebiusurl import compose_leaf
 from ccai.restclient.nebius.apigroups.groupsupport import (
@@ -42,13 +42,14 @@ class MountTargetsGroup(RestApiGroup):
     BASE_LEAF = "/v1"
 
     def list(self, *, filesystem_id: str,
-             aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+             aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusMountTarget]:
         """
             List every mount target for a shared filesystem.
 
             :param filesystem_id: The Nebius filesystem identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A list of :class:`NebiusMountTarget` models.
 
@@ -61,6 +62,8 @@ class MountTargetsGroup(RestApiGroup):
 
         client = self.client
         leaf = "/v1/mount-targets"
+
+        aspects = self.client.resolve_aspects(aspects=aspects)
 
         def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
             params: Dict[str, str] = {
@@ -83,7 +86,7 @@ class MountTargetsGroup(RestApiGroup):
         return rtnval
 
     def create(self, *, spec: NebiusMountTargetSpec,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+               aspects: Optional[AspectsNebius] = None
                ) -> NebiusMountTarget:
         """
             Create a mount target idempotently.
@@ -92,7 +95,8 @@ class MountTargetsGroup(RestApiGroup):
             same subnet is returned unchanged.
 
             :param spec: The :class:`NebiusMountTargetSpec` payload.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The created or pre-existing :class:`NebiusMountTarget`.
         """
@@ -118,12 +122,13 @@ class MountTargetsGroup(RestApiGroup):
         return rtnval
 
     def delete(self, *, mount_target_id: str,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS) -> None:
+               aspects: Optional[AspectsNebius] = None) -> None:
         """
             Delete a mount target.  A 404 is treated as already-removed.
 
             :param mount_target_id: The Nebius mount-target identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: ``None``.
 

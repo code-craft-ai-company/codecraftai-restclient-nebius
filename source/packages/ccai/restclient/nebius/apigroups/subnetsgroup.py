@@ -22,7 +22,7 @@ from ccai.errors.exceptions import SemanticError
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
-    AspectsNebius, DEFAULT_NEBIUS_ASPECTS
+    AspectsNebius
 )
 from ccai.restclient.nebius.nebiusurl import compose_leaf
 from ccai.restclient.nebius.apigroups.groupsupport import (
@@ -43,7 +43,8 @@ def cidr_contained(*, parent_cidr: str, child_cidr: str) -> bool:
         :param parent_cidr: The containing CIDR block string.
         :param child_cidr: The candidate child CIDR block string.
 
-        :returns: ``True`` when the child is a subnet of the parent.
+        :returns: ``True`` when the child is a subnet of the parent;
+            ``False`` when the two belong to different address families.
 
         :raises: :class:`NebiusCidrValidationError` when either string
             fails to parse as a CIDR network.
@@ -58,6 +59,10 @@ def cidr_contained(*, parent_cidr: str, child_cidr: str) -> bool:
         err_msg_lines.append("CAUSE: {}".format(xcpt))
         err_msg = os.linesep.join(err_msg_lines)
         raise NebiusCidrValidationError(err_msg) from None
+
+    if child_net.version != parent_net.version:
+        rtnval = False
+        return rtnval
 
     rtnval = child_net.subnet_of(parent_net)
     return rtnval
@@ -74,13 +79,14 @@ class SubnetsGroup(RestApiGroup):
     BASE_LEAF = "/v1"
 
     def list(self, *, vpc_id: str,
-             aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+             aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusSubnet]:
         """
             List every subnet anchored to a VPC.
 
             :param vpc_id: The Nebius VPC identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A list of :class:`NebiusSubnet` models.
 
@@ -91,6 +97,8 @@ class SubnetsGroup(RestApiGroup):
 
         client = self.client
         leaf = "/v1/subnets"
+
+        aspects = self.client.resolve_aspects(aspects=aspects)
 
         def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
             params: Dict[str, str] = {
@@ -113,14 +121,15 @@ class SubnetsGroup(RestApiGroup):
         return rtnval
 
     def find_by_name(self, *, vpc_id: str, name: str,
-                     aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                     aspects: Optional[AspectsNebius] = None
                      ) -> Optional[NebiusSubnet]:
         """
             Find a subnet by name within a VPC.
 
             :param vpc_id: The Nebius VPC identifier.
             :param name: The subnet name to match.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The matching :class:`NebiusSubnet`, or ``None``.
         """
@@ -138,7 +147,8 @@ class SubnetsGroup(RestApiGroup):
             Fetch the owning VPC so its CIDR can bound subnet validation.
 
             :param vpc_id: The Nebius VPC identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The :class:`NebiusVpc` model.
         """
@@ -150,7 +160,7 @@ class SubnetsGroup(RestApiGroup):
         return rtnval
 
     def create(self, *, spec: NebiusSubnetSpec,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+               aspects: Optional[AspectsNebius] = None
                ) -> NebiusSubnet:
         """
             Create a subnet idempotently.
@@ -160,7 +170,8 @@ class SubnetsGroup(RestApiGroup):
             subnet of the same name in the same VPC is returned unchanged.
 
             :param spec: The :class:`NebiusSubnetSpec` request payload.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The created or pre-existing :class:`NebiusSubnet`.
 
@@ -204,12 +215,13 @@ class SubnetsGroup(RestApiGroup):
         return rtnval
 
     def delete(self, *, subnet_id: str,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS) -> None:
+               aspects: Optional[AspectsNebius] = None) -> None:
         """
             Delete a subnet.  A 404 is treated as already-removed.
 
             :param subnet_id: The Nebius subnet identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: ``None``.
 
