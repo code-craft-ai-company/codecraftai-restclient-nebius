@@ -22,6 +22,11 @@ from ccai.restclient.nebius.nebiusclient import NebiusClient
 TEST_HOST = "api.nebius.test"
 TEST_BASE = "https://{}".format(TEST_HOST)
 
+TEST_AUTH_HOST = "auth.nebius.test"
+TEST_TOKEN_EXCHANGE_URL = "https://{}/oauth2/token/exchange".format(
+    TEST_AUTH_HOST)
+TEST_TOKEN_EXCHANGE_PATH = "/oauth2/token/exchange"
+
 
 def make_credential() -> NebiusServiceAccountCredential:
     """
@@ -53,19 +58,19 @@ def make_client() -> NebiusClient:
         :returns: A :class:`NebiusClient`.
     """
     rtnval = NebiusClient(credential=make_credential(), host=TEST_HOST,
-                          aspects=fast_aspects())
+                          aspects=fast_aspects(), auth_host=TEST_AUTH_HOST)
     return rtnval
 
 
 def register_token_exchange(*, mock) -> None:
     """
-        Register the service-account JWT exchange endpoint on a mocker.
+        Register the IAM token-exchange endpoint (RFC 8693) on a mocker.
 
         :param mock: A ``requests_mock`` Mocker.
 
         :returns: ``None``.
     """
-    mock.post("{}/oauth/token".format(TEST_BASE),
+    mock.post(TEST_TOKEN_EXCHANGE_URL,
               json={"access_token": "minted-access-token-001",
                     "expires_in": 3600})
     return

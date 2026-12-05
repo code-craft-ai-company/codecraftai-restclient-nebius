@@ -26,6 +26,8 @@ from ccai.testbase.properties import strategies as st
 
 from ccai.errors.exceptions import SemanticError
 
+from ccai.interfaces.itaskhandle import TaskState
+
 from ccai.restclient.nebius.nebiusurl import compose_leaf
 from ccai.restclient.nebius.apigroups.subnetsgroup import cidr_contained
 from ccai.restclient.nebius.apigroups.groupsupport import collect_pages
@@ -201,8 +203,8 @@ def test_cidr_containment_rejects_unparseable(bad):
        terminal=st.sampled_from(["DONE", "FAILED", "CANCELLED"]))
 def test_wait_returns_first_terminal_state(running_count, terminal):
     """
-        ``wait`` returns exactly the first terminal status observed after
-        an arbitrary run of non-terminal RUNNING states.
+        ``wait`` returns the result of exactly the first terminal status
+        observed after an arbitrary run of non-terminal RUNNING states.
     """
     client = make_client()
     handle = NebiusTaskHandle(operation_id="op-prop", client=client)
@@ -217,6 +219,10 @@ def test_wait_returns_first_terminal_state(running_count, terminal):
 
         result = handle.wait(aspects=client.aspects)
 
-    assert result.status == terminal
-    assert result.done is True
+    expected_states = {"DONE": TaskState.SUCCEEDED,
+                       "FAILED": TaskState.FAILED,
+                       "CANCELLED": TaskState.CANCELLED}
+    assert result.state == expected_states[terminal]
+    assert handle.last_result.status == terminal
+    assert handle.last_result.done is True
     return

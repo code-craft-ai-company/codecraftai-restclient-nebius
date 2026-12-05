@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
-    AspectsNebius, DEFAULT_NEBIUS_ASPECTS
+    AspectsNebius
 )
 from ccai.restclient.nebius.apigroups.groupsupport import (
     collect_pages, raise_for_status
@@ -34,17 +34,20 @@ class RegionsGroup(RestApiGroup):
     BASE_LEAF = "/v1"
 
     def list(self, *,
-             aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+             aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusRegion]:
         """
             List every Nebius region.
 
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A list of :class:`NebiusRegion` models.
         """
         client = self.client
         leaf = "/v1/regions"
+
+        aspects = self.client.resolve_aspects(aspects=aspects)
 
         def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
             params: Dict[str, str] = {"page_size": str(aspects.page_size)}

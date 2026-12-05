@@ -13,14 +13,14 @@ __copyright__ = "Copyright 2026, Code Craft AI LLC"
 __credits__ = []
 
 
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from ccai.errors.exceptions import SemanticError
 
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
-    AspectsNebius, DEFAULT_NEBIUS_ASPECTS
+    AspectsNebius
 )
 from ccai.restclient.nebius.nebiusurl import compose_leaf
 from ccai.restclient.nebius.apigroups.groupsupport import raise_for_status
@@ -51,7 +51,7 @@ class OperationsGroup(RestApiGroup):
     BASE_LEAF = "/v1"
 
     def get(self, *, operation_id: str,
-            aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+            aspects: Optional[AspectsNebius] = None
             ) -> NebiusOperationResult:
         """
             Fetch the current status of a long-running operation.
@@ -62,7 +62,8 @@ class OperationsGroup(RestApiGroup):
             :class:`NebiusOperationResult`.
 
             :param operation_id: The Nebius operation identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A :class:`NebiusOperationResult`.
 

@@ -21,7 +21,7 @@ from ccai.errors.exceptions import SemanticError
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
-    AspectsNebius, DEFAULT_NEBIUS_ASPECTS
+    AspectsNebius
 )
 from ccai.restclient.nebius.nebiusurl import compose_leaf
 from ccai.restclient.nebius.apigroups.disksgroup import _operation_id_of
@@ -49,13 +49,14 @@ class VmsGroup(RestApiGroup):
     BASE_LEAF = "/v1"
 
     def list(self, *, project_id: str,
-             aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+             aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusVm]:
         """
             List every VM anchored to a project.
 
             :param project_id: The Nebius project identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A list of :class:`NebiusVm` models.
 
@@ -66,6 +67,8 @@ class VmsGroup(RestApiGroup):
 
         client = self.client
         leaf = "/v1/instances"
+
+        aspects = self.client.resolve_aspects(aspects=aspects)
 
         def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
             params: Dict[str, str] = {
@@ -88,12 +91,13 @@ class VmsGroup(RestApiGroup):
         return rtnval
 
     def get(self, *, vm_id: str,
-            aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS) -> NebiusVm:
+            aspects: Optional[AspectsNebius] = None) -> NebiusVm:
         """
             Retrieve a single VM by identifier.
 
             :param vm_id: The Nebius VM identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A :class:`NebiusVm` model.
 
@@ -110,14 +114,15 @@ class VmsGroup(RestApiGroup):
         return rtnval
 
     def find_by_name(self, *, project_id: str, name: str,
-                     aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                     aspects: Optional[AspectsNebius] = None
                      ) -> Optional[NebiusVm]:
         """
             Find a VM by name within a project.
 
             :param project_id: The Nebius project identifier.
             :param name: The VM name to match.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The matching :class:`NebiusVm`, or ``None``.
         """
@@ -130,13 +135,14 @@ class VmsGroup(RestApiGroup):
         return rtnval
 
     def available_platforms(self, *, region_id: str,
-                             aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                             aspects: Optional[AspectsNebius] = None
                              ) -> List[str]:
         """
             List the compute platform identifiers available in a region.
 
             :param region_id: The Nebius region identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A list of available platform identifier strings.
 
@@ -163,7 +169,7 @@ class VmsGroup(RestApiGroup):
         return rtnval
 
     def launch(self, *, spec: NebiusVmSpec,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+               aspects: Optional[AspectsNebius] = None
                ) -> Tuple[NebiusVm, NebiusTaskHandle]:
         """
             Launch a virtual machine.
@@ -175,7 +181,8 @@ class VmsGroup(RestApiGroup):
             request is issued.
 
             :param spec: The :class:`NebiusVmSpec` request payload.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A tuple of the :class:`NebiusVm` record and the
                 :class:`NebiusTaskHandle` tracking the launch.
@@ -229,13 +236,14 @@ class VmsGroup(RestApiGroup):
         return rtnval
 
     def power_on(self, *, vm_id: str,
-                 aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                 aspects: Optional[AspectsNebius] = None
                  ) -> NebiusTaskHandle:
         """
             Power a VM on.
 
             :param vm_id: The Nebius VM identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A :class:`NebiusTaskHandle` tracking the power-on.
 
@@ -246,13 +254,14 @@ class VmsGroup(RestApiGroup):
         return rtnval
 
     def power_off(self, *, vm_id: str,
-                  aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                  aspects: Optional[AspectsNebius] = None
                   ) -> NebiusTaskHandle:
         """
             Power a VM off.
 
             :param vm_id: The Nebius VM identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A :class:`NebiusTaskHandle` tracking the power-off.
 
@@ -269,7 +278,8 @@ class VmsGroup(RestApiGroup):
 
             :param vm_id: The Nebius VM identifier.
             :param action: The power action sub-path (``start``/``stop``).
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A :class:`NebiusTaskHandle` tracking the action.
 
@@ -291,14 +301,15 @@ class VmsGroup(RestApiGroup):
         return rtnval
 
     def terminate(self, *, vm_id: str,
-                  aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                  aspects: Optional[AspectsNebius] = None
                   ) -> Optional[NebiusTaskHandle]:
         """
             Terminate a VM.  A 404 is treated as already-terminated and
             yields ``None`` (idempotent terminate).
 
             :param vm_id: The Nebius VM identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A :class:`NebiusTaskHandle` tracking the terminate,
                 or ``None`` when the VM was already absent.

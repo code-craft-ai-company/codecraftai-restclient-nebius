@@ -19,7 +19,7 @@ from ccai.errors.exceptions import SemanticError
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
-    AspectsNebius, DEFAULT_NEBIUS_ASPECTS
+    AspectsNebius
 )
 from ccai.restclient.nebius.nebiusurl import compose_leaf
 from ccai.restclient.nebius.apigroups.groupsupport import (
@@ -43,13 +43,14 @@ class SecurityGroupsGroup(RestApiGroup):
     BASE_LEAF = "/v1"
 
     def list(self, *, vpc_id: str,
-             aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+             aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusSecurityGroup]:
         """
             List every security group anchored to a VPC.
 
             :param vpc_id: The Nebius VPC identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A list of :class:`NebiusSecurityGroup` models.
 
@@ -60,6 +61,8 @@ class SecurityGroupsGroup(RestApiGroup):
 
         client = self.client
         leaf = "/v1/security-groups"
+
+        aspects = self.client.resolve_aspects(aspects=aspects)
 
         def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
             params: Dict[str, str] = {
@@ -83,14 +86,15 @@ class SecurityGroupsGroup(RestApiGroup):
         return rtnval
 
     def find_by_name(self, *, vpc_id: str, name: str,
-                     aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                     aspects: Optional[AspectsNebius] = None
                      ) -> Optional[NebiusSecurityGroup]:
         """
             Find a security group by name within a VPC.
 
             :param vpc_id: The Nebius VPC identifier.
             :param name: The security-group name to match.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The matching :class:`NebiusSecurityGroup`, or ``None``.
         """
@@ -103,7 +107,7 @@ class SecurityGroupsGroup(RestApiGroup):
         return rtnval
 
     def create(self, *, spec: NebiusSecurityGroupSpec,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+               aspects: Optional[AspectsNebius] = None
                ) -> NebiusSecurityGroup:
         """
             Create a security group idempotently.
@@ -112,7 +116,8 @@ class SecurityGroupsGroup(RestApiGroup):
             returned unchanged.
 
             :param spec: The :class:`NebiusSecurityGroupSpec` payload.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The created or pre-existing
                 :class:`NebiusSecurityGroup`.
@@ -144,7 +149,7 @@ class SecurityGroupsGroup(RestApiGroup):
     def set_rules(self, *, sg_id: str,
                   ingress: Optional[List[Dict[str, Any]]] = None,
                   egress: Optional[List[Dict[str, Any]]] = None,
-                  aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                  aspects: Optional[AspectsNebius] = None
                   ) -> NebiusSecurityGroup:
         """
             Replace the ingress and egress rule sets on a security group.
@@ -152,7 +157,8 @@ class SecurityGroupsGroup(RestApiGroup):
             :param sg_id: The Nebius security-group identifier.
             :param ingress: Replacement ingress rule dicts.
             :param egress: Replacement egress rule dicts.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The updated :class:`NebiusSecurityGroup`.
 
@@ -178,12 +184,13 @@ class SecurityGroupsGroup(RestApiGroup):
         return rtnval
 
     def delete(self, *, sg_id: str,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS) -> None:
+               aspects: Optional[AspectsNebius] = None) -> None:
         """
             Delete a security group.  A 404 is treated as already-removed.
 
             :param sg_id: The Nebius security-group identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: ``None``.
 

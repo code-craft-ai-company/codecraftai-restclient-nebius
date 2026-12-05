@@ -29,8 +29,8 @@ from ccai.restclient.nebius.exceptions.nebiusexceptions import (
 )
 
 from .testsupport import (
-    TEST_BASE, TEST_HOST, fast_aspects, make_client, make_credential,
-    register_token_exchange
+    TEST_BASE, TEST_HOST, TEST_TOKEN_EXCHANGE_PATH, TEST_TOKEN_EXCHANGE_URL,
+    fast_aspects, make_client, make_credential, register_token_exchange
 )
 
 
@@ -58,7 +58,7 @@ def test_jwt_exchange_mints_token_and_injects_bearer():
         projects = client.projects.list()
 
         history = mock.request_history
-        assert history[0].path == "/oauth/token"
+        assert history[0].path == TEST_TOKEN_EXCHANGE_PATH
         resource_req = history[-1]
         auth_header = resource_req.headers.get("Authorization")
         assert auth_header == "Bearer minted-access-token-001"
@@ -82,7 +82,7 @@ def test_token_reused_within_lifetime():
         client.regions.list()
 
         token_calls = [r for r in mock.request_history
-                       if r.path == "/oauth/token"]
+                       if r.path == TEST_TOKEN_EXCHANGE_PATH]
         assert len(token_calls) == 1
     return
 
@@ -104,7 +104,7 @@ def test_token_reminted_when_expired():
         client.regions.list()
 
         token_calls = [r for r in mock.request_history
-                       if r.path == "/oauth/token"]
+                       if r.path == TEST_TOKEN_EXCHANGE_PATH]
         assert len(token_calls) == 2
     return
 
@@ -115,7 +115,7 @@ def test_failed_exchange_raises_authentication_error():
     """
     client = make_client()
     with rm_module.Mocker() as mock:
-        mock.post("{}/oauth/token".format(TEST_BASE), status_code=401,
+        mock.post(TEST_TOKEN_EXCHANGE_URL, status_code=401,
                   json={"error": "invalid_grant"})
         with testbase.raises(NebiusAuthenticationError):
             client.projects.list()

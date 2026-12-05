@@ -12,14 +12,14 @@ __copyright__ = "Copyright 2026, Code Craft AI LLC"
 __credits__ = []
 
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from ccai.errors.exceptions import SemanticError
 
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
-    AspectsNebius, DEFAULT_NEBIUS_ASPECTS
+    AspectsNebius
 )
 from ccai.restclient.nebius.nebiusurl import compose_leaf
 from ccai.restclient.nebius.apigroups.groupsupport import raise_for_status
@@ -83,7 +83,7 @@ class TagsGroup(RestApiGroup):
 
     def apply(self, *, resource_type: str, resource_id: str,
               tags: List[Dict[str, str]],
-              aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS) -> None:
+              aspects: Optional[AspectsNebius] = None) -> None:
         """
             Apply a tag set to a Nebius resource.
 
@@ -91,7 +91,8 @@ class TagsGroup(RestApiGroup):
                 ``vpc``, ``subnet``, ``vm``).
             :param resource_id: The Nebius resource identifier.
             :param tags: The neutral ``List[Dict[str, str]]`` tag set.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: ``None``.
 

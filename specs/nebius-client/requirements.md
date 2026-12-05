@@ -142,5 +142,7 @@ Every behaviour-bearing method accepts
 
 #### Acceptance Criteria
 
-1. THE SYSTEM SHALL accept `aspects: AspectsRest = DEFAULT_NEBIUS_ASPECTS`
-   on every I/O method; no behaviour-modifying decorators.
+1. THE SYSTEM SHALL accept `aspects: Optional[AspectsNebius] = None`
+   on every I/O method; `None` applies the aspects given to the
+   constructor (default `DEFAULT_NEBIUS_ASPECTS`); no behaviour-modifying
+   decorators.

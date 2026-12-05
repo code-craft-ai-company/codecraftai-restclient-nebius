@@ -12,6 +12,36 @@ __copyright__ = "Copyright 2026, Code Craft AI LLC"
 __credits__ = []
 
 
+from typing import Optional
+
+
+class NebiusApiError(RuntimeError):
+    """
+        Raised when the Nebius API answers with a non-success status (other
+        than the 401/403 authentication failures) or with a success response
+        whose content cannot be used.  This is a runtime condition of the
+        remote service, catchable as ``Exception``; :class:`SemanticError`
+        stays reserved for misuse of the client API.
+
+        :ivar status: The HTTP status code, or ``None`` when not applicable.
+        :ivar body: The response body text, or ``None``.
+    """
+
+    def __init__(self, message: str, *, status: Optional[int] = None,
+                 body: Optional[str] = None) -> None:
+        """
+            Initialize a NebiusApiError.
+
+            :param message: The human-readable error message.
+            :param status: The HTTP status code.
+            :param body: The response body text.
+        """
+        super().__init__(message)
+        self.status: Optional[int] = status
+        self.body: Optional[str] = body
+        return
+
+
 class NebiusAuthenticationError(RuntimeError):
     """
         Raised when the Nebius API rejects the supplied service-account

@@ -19,12 +19,13 @@ from ccai.errors.exceptions import SemanticError
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
-    AspectsNebius, DEFAULT_NEBIUS_ASPECTS
+    AspectsNebius
 )
 from ccai.restclient.nebius.nebiusurl import compose_leaf
 from ccai.restclient.nebius.apigroups.groupsupport import (
     collect_pages, is_not_found, raise_for_status
 )
+from ccai.restclient.nebius.exceptions.nebiusexceptions import NebiusApiError
 from ccai.restclient.nebius.model.nebiusdisk import NebiusDisk
 from ccai.restclient.nebius.model.nebiustaskhandle import NebiusTaskHandle
 from ccai.restclient.nebius.specs.nebiusdiskspec import NebiusDiskSpec
@@ -42,7 +43,7 @@ def _operation_id_of(*, payload: Dict[str, Any]) -> str:
 
         :returns: The operation identifier string.
 
-        :raises: :class:`SemanticError` when no operation id is present.
+        :raises: :class:`NebiusApiError` when no operation id is present.
     """
     op_id = payload.get("operation_id", None)
     if op_id is None:
@@ -52,7 +53,7 @@ def _operation_id_of(*, payload: Dict[str, Any]) -> str:
     if op_id is None:
         op_id = payload.get("id", None)
     if op_id is None or len(str(op_id)) == 0:
-        raise SemanticError(
+        raise NebiusApiError(
             "Nebius async response did not carry an operation id."
         )
     rtnval = str(op_id)
@@ -70,13 +71,14 @@ class DisksGroup(RestApiGroup):
     BASE_LEAF = "/v1"
 
     def list(self, *, project_id: str,
-             aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+             aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusDisk]:
         """
             List every disk anchored to a project.
 
             :param project_id: The Nebius project identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A list of :class:`NebiusDisk` models.
 
@@ -87,6 +89,8 @@ class DisksGroup(RestApiGroup):
 
         client = self.client
         leaf = "/v1/disks"
+
+        aspects = self.client.resolve_aspects(aspects=aspects)
 
         def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
             params: Dict[str, str] = {
@@ -109,14 +113,15 @@ class DisksGroup(RestApiGroup):
         return rtnval
 
     def find_by_name(self, *, project_id: str, name: str,
-                     aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+                     aspects: Optional[AspectsNebius] = None
                      ) -> Optional[NebiusDisk]:
         """
             Find a disk by name within a project.
 
             :param project_id: The Nebius project identifier.
             :param name: The disk name to match.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: The matching :class:`NebiusDisk`, or ``None``.
         """
@@ -129,13 +134,14 @@ class DisksGroup(RestApiGroup):
         return rtnval
 
     def create(self, *, spec: NebiusDiskSpec,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+               aspects: Optional[AspectsNebius] = None
                ) -> Tuple[NebiusDisk, NebiusTaskHandle]:
         """
             Create a disk.
 
             :param spec: The :class:`NebiusDiskSpec` request payload.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A tuple of the :class:`NebiusDisk` record and the
                 :class:`NebiusTaskHandle` tracking creation.
@@ -162,14 +168,15 @@ class DisksGroup(RestApiGroup):
         return rtnval
 
     def attach(self, *, disk_id: str, instance_id: str,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+               aspects: Optional[AspectsNebius] = None
                ) -> NebiusTaskHandle:
         """
             Attach a disk to an instance.
 
             :param disk_id: The Nebius disk identifier.
             :param instance_id: The Nebius VM identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A :class:`NebiusTaskHandle` tracking the attach.
 
@@ -194,14 +201,15 @@ class DisksGroup(RestApiGroup):
         return rtnval
 
     def detach(self, *, disk_id: str, instance_id: str,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS
+               aspects: Optional[AspectsNebius] = None
                ) -> NebiusTaskHandle:
         """
             Detach a disk from an instance.
 
             :param disk_id: The Nebius disk identifier.
             :param instance_id: The Nebius VM identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: A :class:`NebiusTaskHandle` tracking the detach.
 
@@ -226,12 +234,13 @@ class DisksGroup(RestApiGroup):
         return rtnval
 
     def delete(self, *, disk_id: str,
-               aspects: AspectsNebius = DEFAULT_NEBIUS_ASPECTS) -> None:
+               aspects: Optional[AspectsNebius] = None) -> None:
         """
             Delete a disk.  A 404 is treated as already-removed.
 
             :param disk_id: The Nebius disk identifier.
-            :param aspects: Behaviour control for the call.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
 
             :returns: ``None``.
 
