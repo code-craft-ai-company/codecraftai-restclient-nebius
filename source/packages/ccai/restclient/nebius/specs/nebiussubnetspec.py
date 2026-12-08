@@ -19,7 +19,11 @@ from ccai.restclient.base.schemafield import Field
 
 class NebiusSubnetSpec(SchemaObject):
     """
-        Request payload to create a Nebius subnet.
+        Request payload to create a Nebius subnet
+        (``nebius.vpc.v1.CreateSubnetRequest``).  The subnet takes
+        ``ipv4_cidr_block`` from its network's pools
+        (``spec.ipv4PrivatePools.pools[].cidrs[].cidr``).  Nebius subnets have
+        no zone: ``zone_id`` is kept for compatibility and not sent.
     """
 
     vpc_id = Field(str, required=True)

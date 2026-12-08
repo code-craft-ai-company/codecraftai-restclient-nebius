@@ -60,7 +60,7 @@ def test_token_exchange_is_a_form_post_to_the_iam_endpoint():
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/projects".format(TEST_BASE), json={"items": []})
+        mock.get("{}/iam/v1/tenants".format(TEST_BASE), json={"items": []})
         client.projects.list()
         exchange = mock.request_history[0]
 
@@ -70,11 +70,12 @@ def test_token_exchange_is_a_form_post_to_the_iam_endpoint():
         "application/x-www-form-urlencoded")
     assert "Authorization" not in exchange.headers
     form = urllib.parse.parse_qs(exchange.text)
+    subject_token = form.pop("subject_token")
+    assert len(subject_token) == 1 and subject_token[0].count(".") == 2
     assert form == {
         "grant_type": ["urn:ietf:params:oauth:grant-type:token-exchange"],
         "requested_token_type": [
             "urn:ietf:params:oauth:token-type:access_token"],
-        "subject_token": ["svc-account-jwt-assertion"],
         "subject_token_type": ["urn:ietf:params:oauth:token-type:jwt"],
     }
     return
@@ -95,7 +96,7 @@ def test_token_expiry_follows_expires_in():
         mock.post(TEST_TOKEN_EXCHANGE_URL,
                   json={"access_token": "tok", "expires_in": 900,
                         "token_type": "Bearer"})
-        mock.get("{}/v1/projects".format(TEST_BASE), json={"items": []})
+        mock.get("{}/iam/v1/tenants".format(TEST_BASE), json={"items": []})
         before = time.time()
         client.projects.list()
         after = time.time()
@@ -112,8 +113,9 @@ def test_existing_filesystem_handle_is_complete():
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/file-storages".format(TEST_BASE),
-                 json={"items": [{"id": "filestorage-abc", "name": "fs-a"}]})
+        mock.get("{}/compute/v1/filesystems/get-by-name".format(TEST_BASE),
+                 json={"metadata": {"id": "filestorage-abc",
+                                    "name": "fs-a"}})
         spec = NebiusFilesystemSpec(parent_id="project-1", name="fs-a",
                                     size_bytes=1 << 30)
         _, handle = client.filesystems.create(spec=spec)
@@ -165,8 +167,9 @@ def test_create_without_operation_id_is_a_nebius_api_error():
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/file-storages".format(TEST_BASE), json={"items": []})
-        mock.post("{}/v1/file-storages".format(TEST_BASE),
+        mock.get("{}/compute/v1/filesystems/get-by-name".format(TEST_BASE),
+                 status_code=404, json={"code": 5, "message": "not found"})
+        mock.post("{}/compute/v1/filesystems".format(TEST_BASE),
                   json={"resource": {"id": "filestorage-new",
                                      "name": "fs-a"}})
         spec = NebiusFilesystemSpec(parent_id="project-1", name="fs-a",
@@ -247,7 +250,7 @@ def test_one_session_is_reused_and_closable():
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/regions".format(TEST_BASE), json={"items": []})
+        mock.get("{}/iam/v1/tenants".format(TEST_BASE), json={"items": []})
         client.regions.list()
         first = client._session
         client.regions.list()
@@ -282,11 +285,11 @@ def test_aspects_session_is_used():
                             session=recording)
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/regions".format(TEST_BASE), json={"items": []})
+        mock.get("{}/iam/v1/tenants".format(TEST_BASE), json={"items": []})
         client.regions.list(aspects=aspects)
         sent = mock.request_history[-1]
 
-    assert "{}/v1/regions".format(TEST_BASE) in recording.urls
+    assert "{}/iam/v1/tenants".format(TEST_BASE) in recording.urls
     assert sent.headers["Authorization"] == "Bearer minted-access-token-001"
     assert client._session is None
     return
@@ -302,11 +305,11 @@ def test_constructor_aspects_apply_when_call_omits_them():
                           aspects=aspects, auth_host="auth.nebius.test")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/regions".format(TEST_BASE), json={"items": []})
+        mock.get("{}/iam/v1/tenants".format(TEST_BASE), json={"items": []})
         client.regions.list()
         sent = mock.request_history[-1]
 
-    assert sent.qs["page_size"] == ["7"]
+    assert sent.qs["pagesize"] == ["7"]
     assert client.resolve_aspects(aspects=None) is aspects
     return
 
@@ -317,7 +320,7 @@ def test_reauthenticate_false_does_not_remint_on_401():
                             reauthenticate=False)
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/regions".format(TEST_BASE), status_code=401,
+        mock.get("{}/iam/v1/tenants".format(TEST_BASE), status_code=401,
                  json={"error": "unauthorized"})
         try:
             client.regions.list(aspects=aspects)

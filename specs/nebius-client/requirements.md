@@ -27,6 +27,10 @@ Every behaviour-bearing method accepts
    `NebiusAuthenticationError`.
 4. WHEN the access token nears expiry THE SYSTEM SHALL re-mint it
    transparently without surfacing the renewal to the caller.
+5. (D80) WHEN the credential carries a service-account key THE SYSTEM SHALL
+   sign a new RS256 JWT (kid, iss = sub = service account, short exp) for
+   every exchange; WHEN it carries only a token THE SYSTEM SHALL send it as a
+   static bearer token without exchange, and a 401 SHALL be final.
 
 ### Requirement 2: Enumerate Projects, Regions, and Image Catalog
 
@@ -62,13 +66,23 @@ Every behaviour-bearing method accepts
    `set_security_group_rules(sg_id, ingress, egress, aspects)` THE SYSTEM
    SHALL POST the requests and return typed records.
 2. Idempotent create-by-name; idempotent delete on unknown id.
+3. (D80) Rules are `nebius.vpc.v1.SecurityRule` resources whose fields
+   cannot be changed: setting rules SHALL create the missing rules before
+   deleting the ones no longer wanted, and SHALL reject rules the API cannot
+   express (more than 8 ports or CIDRs, a CIDR on the wrong side) before
+   sending anything.
+4. (D80) WHEN the caller invokes `vms.set_security_groups(vm_id,
+   security_group_ids, aspects)` THE SYSTEM SHALL replace the security
+   groups of the instance's primary network interface.
 
 ### Requirement 5: Manage SSH Keys
 
 #### Acceptance Criteria
 
 1. WHEN the caller invokes `register_ssh_key(name, public_key, aspects)`
-   THE SYSTEM SHALL register the key idempotently.
+   THE SYSTEM SHALL register the key idempotently. (D80: Nebius has no
+   SSH-key resource; the registry is held by the client and the keys are
+   written into the instance's cloud-init user data at launch.)
 2. WHEN `delete_ssh_key(key_id, aspects)` is called against an unknown
    id THE SYSTEM SHALL succeed as a no-op.
 
@@ -112,6 +126,9 @@ Every behaviour-bearing method accepts
    SHALL POST and return a `NebiusFilesystem` record + `NebiusTaskHandle`.
 2. WHEN the caller invokes `create_mount_target(spec, aspects)` THE SYSTEM
    SHALL attach the filesystem to a subnet and return a `NebiusMountTarget`.
+   (D80: superseded — Nebius has no mount targets. `mount_targets.*` raises
+   `NotImplementedError`; `vms.attach_filesystem(vm_id, filesystem_id,
+   mount_tag, aspects)` attaches the filesystem to an instance.)
 3. Idempotent create-by-name; idempotent delete on unknown id.
 
 ### Requirement 10: Tagging
@@ -137,6 +154,27 @@ Every behaviour-bearing method accepts
 
 1. Per-segment percent-encoding; empty/`None` identifier raises
    `SemanticError`.
+
+### Requirement 14: Conformance to the Public Nebius API (D80)
+
+#### Acceptance Criteria
+
+1. Every request path, method, body and response parsing SHALL follow the
+   public definitions: github.com/nebius/api and
+   https://api.nebius.cloud/openapi.json.
+2. Every mutation SHALL carry an `X-Idempotency-Key` header; a re-send of
+   the same call (token refresh) SHALL reuse it.
+3. Operations SHALL be read from `<collection>/operations/{id}`; an
+   operation is done when its `status` is set and succeeded when
+   `status.code` is 0.
+4. List calls SHALL page with `pageSize`/`pageToken`/`nextPageToken` and
+   accept a response without `items` as an empty page.
+5. Changes that need a stopped VM (filesystem attach, disk/filesystem
+   detach) SHALL refuse a running VM unless `stop_if_running=True`;
+   `vms.launch` SHALL accept secondary disks and filesystems at creation.
+6. A failed operation's gRPC code SHALL reach `NebiusOperationResult.code`
+   and `NebiusApiError.code`; an unreadable code SHALL count as failure; a
+   404 SHALL mean "absent" only with body code 5 or no code.
 
 ### Requirement 13: Aspects on Every Behaviour-Bearing Call
 

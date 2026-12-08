@@ -15,6 +15,7 @@ __credits__ = []
 import json
 import os
 import time
+import uuid
 
 from typing import Any, Dict, Optional, Tuple, Union
 
@@ -38,6 +39,10 @@ from ccai.restclient.nebius.exceptions.nebiusexceptions import (
 from ccai.restclient.nebius.model.nebiusoperationresult import (
     NebiusOperationResult
 )
+from ccai.restclient.nebius.nebiusjwt import (
+    load_rsa_private_key, sign_service_account_jwt
+)
+from ccai.restclient.nebius.nebiuswire import IDEMPOTENCY_KEY_HEADER
 from ccai.restclient.nebius.apigroups.projectsgroup import ProjectsGroup
 from ccai.restclient.nebius.apigroups.regionsgroup import RegionsGroup
 from ccai.restclient.nebius.apigroups.imagesgroup import ImagesGroup
@@ -60,7 +65,13 @@ from ccai.restclient.nebius.apigroups.tagsgroup import TagsGroup
 from ccai.restclient.nebius.apigroups.operationsgroup import OperationsGroup
 
 
+# Host of the Nebius AI Cloud REST gateway (https://docs.nebius.com/rest-api;
+# OpenAPI document at https://api.nebius.cloud/openapi.json).
 NEBIUS_API_HOST = "api.nebius.cloud"
+
+# HTTP methods that change state; each such call carries an
+# X-Idempotency-Key (nebius/api README, "Idempotency").
+_MODIFYING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 # Host of the Nebius IAM token-exchange service
 # (https://docs.nebius.com/rest-api/authentication).
@@ -84,11 +95,19 @@ _ACCESS_TOKEN_LIFETIME_SECONDS = 3600
 class NebiusClient(RestClientBase):
     """
         :class:`NebiusClient` is the typed, aspect-driven REST client for the
-        Nebius IaaS GPU-cloud API.  It is built on :class:`RestClientBase`.
+        Nebius AI Cloud API, through its REST gateway ``api.nebius.cloud``
+        (https://docs.nebius.com/rest-api: "generated from the same Protocol
+        Buffer service definitions as the gRPC API").  It is built on
+        :class:`RestClientBase`.
 
-        Nebius authenticates with a service-account JWT which is exchanged
-        for a short-lived access token; the client re-mints the token
-        transparently when it nears expiry.  The API surface is exposed
+        Authentication depends on the credential form.  With a
+        service-account authorized key (``service_account_id``,
+        ``public_key_id``, ``private_key``) the client signs a fresh RS256
+        JWT for every exchange, exchanges it for an IAM access token
+        (nebius/api README, "Service Account Authentication"), caches the
+        token until shortly before ``expires_in`` and re-mints it after a
+        401.  With only ``token`` the token is a static IAM access token sent
+        as the bearer token; there is no exchange and a 401 is final.  The API surface is exposed
         through api groups (``projects``, ``regions``, ``images``, ``vpcs``,
         ``subnets``, ``security_groups``, ``ssh_keys``, ``disks``,
         ``placement_groups``, ``vms``, ``filesystems``, ``mount_targets``,
@@ -116,8 +135,9 @@ class NebiusClient(RestClientBase):
             :returns: ``None``.
 
             :raises: :class:`ConfigurationError` when ``credential`` is not a
-                :class:`NebiusServiceAccountCredential` or is missing
-                required fields.
+                :class:`NebiusServiceAccountCredential`, carries neither a
+                token nor a service-account key, or its private key cannot be
+                loaded (or ``cryptography`` is not installed).
         """
         if not isinstance(credential, NebiusServiceAccountCredential):
             err_msg_lines = [
@@ -132,10 +152,17 @@ class NebiusClient(RestClientBase):
             err_msg = os.linesep.join(err_msg_lines)
             raise ConfigurationError(err_msg)
 
-        if credential.token is None or len(credential.token) == 0:
+        # Read with getattr: credentials releases before 1.6.0 have only the
+        # token form.
+        uses_key = getattr(credential, "has_service_account_key",
+                           False) is True
+        signing_key: Any = None
+        if uses_key:
+            signing_key = load_rsa_private_key(pem=credential.private_key)
+        elif credential.token is None or len(credential.token) == 0:
             raise ConfigurationError(
                 "NebiusClient requires a credential carrying a non-empty "
-                "service-account token."
+                "IAM access token or a service-account key."
             )
 
         if auth_host is None or len(auth_host) == 0:
@@ -147,6 +174,8 @@ class NebiusClient(RestClientBase):
         super().__init__(host=host, credential=credential, aspects=aspects)
 
         self._auth_host = auth_host
+        self._uses_service_account_key = uses_key
+        self._signing_key = signing_key
         self._access_token: Optional[str] = None
         self._access_token_expiry: float = 0.0
 
@@ -373,10 +402,21 @@ class NebiusClient(RestClientBase):
             session.close()
         return
 
+    @property
+    def uses_service_account_key(self) -> bool:
+        """
+            Whether the client signs service-account JWTs and exchanges them
+            (``True``) or sends a static IAM access token (``False``).
+
+            :returns: ``True`` for the service-account key form.
+        """
+        return self._uses_service_account_key
+
     def _resolve_access_token(self, *, aspects: AspectsNebius,
                               force_remint: bool) -> str:
         """
-            Resolve a current access token, re-minting transparently when
+            Resolve a current access token.  The static token form returns
+            the credential's token; the key form re-mints transparently when
             the cached token nears expiry.
 
             :param aspects: Behaviour control supplying the refresh margin.
@@ -384,6 +424,10 @@ class NebiusClient(RestClientBase):
 
             :returns: A bearer access-token string.
         """
+        if self._uses_service_account_key is False:
+            rtnval = self._credential.token
+            return rtnval
+
         margin = aspects.token_refresh_margin_seconds
         now_ts = time.time()
 
@@ -405,9 +449,10 @@ class NebiusClient(RestClientBase):
     def _mint_access_token(self, *, aspects: AspectsNebius,
                            now: float) -> Tuple[str, float]:
         """
-            Exchange the service-account JWT for a short-lived access token
-            through the Nebius IAM token-exchange endpoint (RFC 8693,
-            form-encoded POST to :attr:`token_exchange_url`).
+            Sign a new service-account JWT and exchange it for a short-lived
+            access token through the Nebius IAM token-exchange endpoint (RFC
+            8693, form-encoded POST to :attr:`token_exchange_url`; nebius/api
+            README, "Service Account Authentication").
 
             :param aspects: Behaviour control for the exchange call.
             :param now: Current epoch time used to stamp the request.
@@ -421,11 +466,16 @@ class NebiusClient(RestClientBase):
         """
         credential: NebiusServiceAccountCredential = self._credential
 
+        subject_jwt = sign_service_account_jwt(
+            private_key=self._signing_key,
+            service_account_id=credential.service_account_id,
+            public_key_id=credential.public_key_id, now=now)
+
         exchange_url = self.token_exchange_url
         form = {
             "grant_type": TOKEN_EXCHANGE_GRANT_TYPE,
             "requested_token_type": TOKEN_TYPE_ACCESS_TOKEN,
-            "subject_token": credential.token,
+            "subject_token": subject_jwt,
             "subject_token_type": TOKEN_TYPE_JWT,
         }
 
@@ -494,11 +544,18 @@ class NebiusClient(RestClientBase):
         """
             Issue a single REST call against the Nebius API.
 
-            The call attaches the resolved bearer token.  On a 401 response
-            it mints a fresh token and re-sends once when
-            ``aspects.reauthenticate`` allows it (the default).  An HTTP
-            401/403 that persists is reclassified into
+            The call attaches the resolved bearer token.  With a
+            service-account key, a 401 response mints a fresh token and the
+            call is re-sent once when ``aspects.reauthenticate`` allows it
+            (the default).  With a static access token a 401 is final.  An
+            HTTP 401/403 that persists is reclassified into
             :class:`NebiusAuthenticationError`.
+
+            A modifying call (POST/PUT/PATCH/DELETE) carries an
+            ``X-Idempotency-Key`` (a fresh UUID per call, reused for the
+            re-send after a 401), so the service never applies it twice
+            (nebius/api README, "Idempotency").  A key the caller passes in
+            ``headers`` is kept.
 
             The session is ``aspects.session`` when supplied, otherwise the
             one session the client owns (see :meth:`authenticate` and
@@ -524,6 +581,13 @@ class NebiusClient(RestClientBase):
 
         aspects = self.resolve_aspects(aspects=aspects)
 
+        send_headers: Dict[str, str] = {}
+        if headers is not None:
+            send_headers.update(headers)
+        if str(method).upper() in _MODIFYING_METHODS and \
+                IDEMPOTENCY_KEY_HEADER not in send_headers:
+            send_headers[IDEMPOTENCY_KEY_HEADER] = str(uuid.uuid4())
+
         attempt = 0
         response: Optional[Response] = None
 
@@ -532,14 +596,15 @@ class NebiusClient(RestClientBase):
                                                force_remint=(attempt > 0))
             session = self._get_session(aspects)
             response = self._send(method=method, leaf=leaf, params=params,
-                                  json_body=json_body, headers=headers,
+                                  json_body=json_body, headers=send_headers,
                                   session=session, aspects=aspects,
                                   token=token)
 
             if response.status_code != 401:
                 break
 
-            if attempt >= 1 or aspects.reauthenticate is False:
+            if attempt >= 1 or aspects.reauthenticate is False or \
+                    self._uses_service_account_key is False:
                 break
 
             attempt = attempt + 1
@@ -548,6 +613,14 @@ class NebiusClient(RestClientBase):
             err_msg_lines = [
                 "Nebius API rejected the request with an auth failure."
             ]
+            if response.status_code == 401 and \
+                    self._uses_service_account_key is False:
+                err_msg_lines.append(
+                    "The static IAM access token of the credential is "
+                    "invalid or expired (access tokens are valid for 12 "
+                    "hours); create a new token or configure the "
+                    "service-account key (service_account_id, public_key_id, "
+                    "private_key).")
             err_msg_lines.append("METHOD: {}".format(method))
             err_msg_lines.append("LEAF: {}".format(leaf))
             err_msg_lines.append("STATUS: {}".format(response.status_code))
@@ -609,7 +682,8 @@ class NebiusClient(RestClientBase):
     # ------------------------------------------------------------------
 
     def get_operation(self, *, operation_id: str,
-                      aspects: Optional[AspectsNebius] = None
+                      aspects: Optional[AspectsNebius] = None,
+                      operations_leaf: Optional[str] = None
                       ) -> NebiusOperationResult:
         """
             Fetch the current status of a long-running Nebius operation.
@@ -617,9 +691,13 @@ class NebiusClient(RestClientBase):
             :param operation_id: The Nebius operation identifier.
             :param aspects: Behaviour control for the call; ``None`` uses
                 the client's aspects.
+            :param operations_leaf: The operations path of the resource
+                collection that started the operation (e.g.
+                ``/compute/v1/instances/operations``).
 
             :returns: A :class:`NebiusOperationResult`.
         """
         rtnval = self._operations.get(operation_id=operation_id,
+                                      operations_leaf=operations_leaf,
                                       aspects=aspects)
         return rtnval

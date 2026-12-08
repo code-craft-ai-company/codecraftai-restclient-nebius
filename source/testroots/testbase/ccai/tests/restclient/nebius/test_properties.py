@@ -132,10 +132,9 @@ def test_idempotent_create_never_posts_when_present(repeat):
                          ipv4_cidr_block="10.0.0.0/16")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/vpcs".format(TEST_BASE),
-                 json={"items": [{"id": "vpc-x-id", "name": "vpc-x",
-                                  "ipv4_cidr_block": "10.0.0.0/16"}]})
-        post_marker = mock.post("{}/v1/vpcs".format(TEST_BASE),
+        mock.get("{}/vpc/v1/networks/get-by-name".format(TEST_BASE),
+                 json={"metadata": {"id": "vpc-x-id", "name": "vpc-x"}})
+        post_marker = mock.post("{}/vpc/v1/networks".format(TEST_BASE),
                                 json={"id": "unused"})
 
         results = []
@@ -207,15 +206,18 @@ def test_wait_returns_first_terminal_state(running_count, terminal):
         observed after an arbitrary run of non-terminal RUNNING states.
     """
     client = make_client()
-    handle = NebiusTaskHandle(operation_id="op-prop", client=client)
+    handle = NebiusTaskHandle(operation_id="op-prop", client=client,
+                              operations_leaf="/compute/v1/instances/operations")
+    codes = {"DONE": 0, "FAILED": 13, "CANCELLED": 1}
     responses = []
     for _ in range(running_count):
-        responses.append({"json": {"id": "op-prop", "status": "RUNNING"}})
-    responses.append({"json": {"id": "op-prop", "status": terminal}})
+        responses.append({"json": {"id": "op-prop"}})
+    responses.append({"json": {"id": "op-prop",
+                                "status": {"code": codes[terminal]}}})
 
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/operations/op-prop".format(TEST_BASE), responses)
+        mock.get("{}/compute/v1/instances/operations/op-prop".format(TEST_BASE), responses)
 
         result = handle.wait(aspects=client.aspects)
 

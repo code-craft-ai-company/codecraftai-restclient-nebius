@@ -23,63 +23,79 @@ from ccai.restclient.nebius.aspectsnebius import (
     AspectsNebius
 )
 from ccai.restclient.nebius.nebiusurl import compose_leaf
+from ccai.restclient.nebius.nebiuswire import operation_outcome
 from ccai.restclient.nebius.apigroups.groupsupport import raise_for_status
 from ccai.restclient.nebius.model.nebiusoperationresult import (
     NebiusOperationResult
 )
 
 
-# Mapping from raw Nebius operation states onto the normalised status set
-# carried by NebiusOperationResult.  Unknown states map to RUNNING so a
-# task handle keeps polling rather than terminating prematurely.
-_RAW_STATE_MAP = {
-    "PENDING": "RUNNING",
-    "RUNNING": "RUNNING",
-    "DONE": "DONE",
-    "FAILED": "FAILED",
-    "CANCELLED": "CANCELLED",
-}
+# Operation fields kept in NebiusOperationResult.metadata for diagnostics.
+_DIAGNOSTIC_FIELDS = ("description", "createdAt", "createdBy", "finishedAt")
 
 
 class OperationsGroup(RestApiGroup):
     """
-        :class:`OperationsGroup` exposes the Nebius operations endpoint.
-        Every async resource mutation returns an operation id;
-        :class:`NebiusTaskHandle` polls this group to observe completion.
+        :class:`OperationsGroup` reads Nebius long-running operations
+        (``nebius.common.v1.Operation``).  Every Create, Update and Delete
+        answers with an operation; :class:`NebiusTaskHandle` polls this group
+        to observe completion.
+
+        Nebius serves ``OperationService.Get`` per service and resource
+        collection: ``GET /<group>/<version>/<collection>/operations/{id}``
+        (for example ``/compute/v1/instances/operations/{id}``; see
+        https://api.nebius.cloud/openapi.json).  The nebius/api README:
+        "use the same endpoint as the service that initiated the operation".
     """
 
-    BASE_LEAF = "/v1"
+    BASE_LEAF = ""
 
     def get(self, *, operation_id: str,
+            operations_leaf: Optional[str] = None,
             aspects: Optional[AspectsNebius] = None
             ) -> NebiusOperationResult:
         """
             Fetch the current status of a long-running operation.
 
-            The raw Nebius payload uses a ``done`` boolean plus a textual
-            state; this method normalises the state into the
-            ``RUNNING/DONE/FAILED/CANCELLED`` set carried by
-            :class:`NebiusOperationResult`.
+            The operation is complete when its ``status`` is set; success is
+            ``status.code == 0`` (nebius/api README, "Operations").  The state
+            is normalised into the ``RUNNING/DONE/FAILED/CANCELLED`` set
+            carried by :class:`NebiusOperationResult`.
 
             :param operation_id: The Nebius operation identifier.
+            :param operations_leaf: The operations path of the collection
+                that started the operation, e.g.
+                ``/compute/v1/instances/operations``.
             :param aspects: Behaviour control for the call; ``None`` uses
                 the client's aspects.
 
             :returns: A :class:`NebiusOperationResult`.
 
-            :raises: :class:`SemanticError` when ``operation_id`` is empty.
+            :raises: :class:`SemanticError` when ``operation_id`` is empty;
+                ``ValueError`` when ``operations_leaf`` is not given (Nebius
+                has no global operations path; a handle built without one
+                cannot be polled).
         """
         if operation_id is None or len(operation_id) == 0:
             raise SemanticError(
                 "'operation_id' must be a non-empty string."
             )
+        if operations_leaf is None or len(operations_leaf) == 0:
+            raise ValueError(
+                "Nebius serves operations per resource collection (e.g. "
+                "/compute/v1/instances/operations); 'operations_leaf' is "
+                "required to read operation {!r}.".format(operation_id)
+            )
 
         client = self.client
-        leaf = compose_leaf(parts=["v1", "operations", operation_id])
+        leaf = compose_leaf(parts=operations_leaf.strip("/").split("/")
+                            + [operation_id])
         response = client.request(method="GET", leaf=leaf, aspects=aspects)
         raise_for_status(response=response, action="get operation")
 
         payload = response.json()
+        if not isinstance(payload, dict):
+            payload = {}
         normalised = self._normalise(payload=payload,
                                      operation_id=operation_id)
         rtnval = normalised
@@ -89,42 +105,35 @@ class OperationsGroup(RestApiGroup):
     def _normalise(*, payload: Dict[str, Any],
                    operation_id: str) -> NebiusOperationResult:
         """
-            Normalise a raw operation payload into a NebiusOperationResult.
+            Normalise a raw Operation payload into a NebiusOperationResult.
 
-            :param payload: The raw operation JSON payload.
+            :param payload: The raw ``nebius.common.v1.Operation`` JSON.
             :param operation_id: The operation identifier.
 
             :returns: A normalised :class:`NebiusOperationResult`.
         """
-        raw_state = payload.get("status", None)
-        done_flag = payload.get("done", None)
+        status, error_text, code = operation_outcome(payload=payload)
 
-        if raw_state is not None:
-            status = _RAW_STATE_MAP.get(str(raw_state).upper(), "RUNNING")
-        elif done_flag is True:
-            error_value = payload.get("error", None)
-            if error_value is not None:
-                status = "FAILED"
-            else:
-                status = "DONE"
-        else:
-            status = "RUNNING"
+        resource_id = payload.get("resourceId", None)
+        if not isinstance(resource_id, str) or len(resource_id) == 0:
+            resource_id = None
 
-        resource_id = payload.get("resource_id", None)
-        metadata = payload.get("metadata", None)
-        if resource_id is None and isinstance(metadata, dict):
-            resource_id = metadata.get("resource_id", None)
+        metadata: Dict[str, Any] = {}
+        for field_name in _DIAGNOSTIC_FIELDS:
+            if field_name in payload:
+                metadata[field_name] = payload[field_name]
 
-        error_text = payload.get("error", None)
-        if error_text is not None and not isinstance(error_text, str):
-            error_text = str(error_text)
+        op_id = payload.get("id", None)
+        if not isinstance(op_id, str) or len(op_id) == 0:
+            op_id = operation_id
 
         rtnval = NebiusOperationResult(
-            id=payload.get("id", operation_id),
+            id=op_id,
             done=(status in ("DONE", "FAILED", "CANCELLED")),
             status=status,
             error=error_text,
+            code=code,
             resource_id=resource_id,
-            metadata=metadata,
+            metadata=metadata if len(metadata) > 0 else None,
         )
         return rtnval

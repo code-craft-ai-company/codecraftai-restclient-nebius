@@ -22,35 +22,70 @@ from ccai.restclient.base.restapigroup import RestApiGroup
 from ccai.restclient.nebius.aspectsnebius import (
     AspectsNebius
 )
-from ccai.restclient.nebius.nebiusurl import compose_leaf
-from ccai.restclient.nebius.apigroups.disksgroup import _operation_id_of
 from ccai.restclient.nebius.apigroups.groupsupport import (
-    collect_pages, is_not_found, raise_for_status
+    created_resource_id,
+    delete_resource, get_resource, get_resource_by_name, list_resources,
+    start_operation
 )
+from ccai.restclient.nebius.exceptions.nebiusexceptions import NebiusApiError
 from ccai.restclient.nebius.model.nebiusfilesystem import NebiusFilesystem
 from ccai.restclient.nebius.model.nebiusoperationresult import (
     NebiusOperationResult
 )
 from ccai.restclient.nebius.model.nebiustaskhandle import NebiusTaskHandle
+from ccai.restclient.nebius.nebiuswire import new_metadata
 from ccai.restclient.nebius.specs.nebiusfilesystemspec import (
     NebiusFilesystemSpec
 )
 
 
+# nebius.compute.v1.FilesystemSpec.FilesystemType values.
+FILESYSTEM_TYPES = frozenset({"NETWORK_SSD", "NETWORK_HDD", "WEKA", "VAST"})
+
+DEFAULT_FILESYSTEM_TYPE = "NETWORK_SSD"
+
+
+def filesystem_type_of(*, value: Optional[str]) -> str:
+    """
+        Normalise a filesystem type to a ``FilesystemSpec.FilesystemType``
+        name.
+
+        :param value: The type (``network-ssd`` style accepted), or ``None``
+            for ``NETWORK_SSD``.
+
+        :returns: The ``FilesystemType`` name.
+
+        :raises: :class:`SemanticError` when the value names no type.
+    """
+    if value is None:
+        rtnval = DEFAULT_FILESYSTEM_TYPE
+        return rtnval
+    normalised = str(value).strip().upper().replace("-", "_")
+    if normalised not in FILESYSTEM_TYPES:
+        raise SemanticError(
+            "Unknown Nebius filesystem type {!r}; known: {}.".format(
+                value, ", ".join(sorted(FILESYSTEM_TYPES))))
+    rtnval = normalised
+    return rtnval
+
+
 class FilesystemsGroup(RestApiGroup):
     """
-        :class:`FilesystemsGroup` exposes the Nebius native shared-filesystem
-        lifecycle — create (idempotent by name, async), list, and delete
-        (no-op on an unknown id).
+        :class:`FilesystemsGroup` exposes the Nebius shared-filesystem
+        lifecycle (``nebius.compute.v1.FilesystemService``,
+        ``/compute/v1/filesystems``) — create (idempotent by name, async),
+        get, list, and delete (no-op on an unknown id).  A filesystem is used
+        by attaching it to an instance (:meth:`VmsGroup.attach_filesystem`).
     """
 
-    BASE_LEAF = "/v1"
+    FILESYSTEMS_LEAF = "/compute/v1/filesystems"
 
     def list(self, *, project_id: str,
              aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusFilesystem]:
         """
-            List every shared filesystem anchored to a project.
+            List every shared filesystem of a project
+            (``GET /compute/v1/filesystems?parentId=``).
 
             :param project_id: The Nebius project identifier.
             :param aspects: Behaviour control for the call; ``None`` uses
@@ -63,28 +98,14 @@ class FilesystemsGroup(RestApiGroup):
         if project_id is None or len(project_id) == 0:
             raise SemanticError("'project_id' must be a non-empty string.")
 
-        client = self.client
-        leaf = "/v1/file-storages"
-
-        aspects = self.client.resolve_aspects(aspects=aspects)
-
-        def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
-            params: Dict[str, str] = {
-                "parent_id": project_id,
-                "page_size": str(aspects.page_size),
-            }
-            if cursor is not None:
-                params["page_token"] = cursor
-            response = client.request(method="GET", leaf=leaf,
-                                      params=params, aspects=aspects)
-            raise_for_status(response=response, action="list filesystems")
-            rtnval = response.json()
-            return rtnval
-
-        raw_items = collect_pages(fetch_page=_fetch)
+        raw_items = list_resources(client=self.client,
+                                   leaf=self.FILESYSTEMS_LEAF,
+                                   params={"parentId": project_id},
+                                   aspects=aspects,
+                                   action="list filesystems")
         out: List[NebiusFilesystem] = []
         for entry in raw_items:
-            out.append(NebiusFilesystem.from_dict(entry))
+            out.append(NebiusFilesystem.from_resource(entry))
         rtnval = out
         return rtnval
 
@@ -92,7 +113,8 @@ class FilesystemsGroup(RestApiGroup):
                      aspects: Optional[AspectsNebius] = None
                      ) -> Optional[NebiusFilesystem]:
         """
-            Find a shared filesystem by name within a project.
+            Find a shared filesystem by name within a project
+            (``GET /compute/v1/filesystems/get-by-name``).
 
             :param project_id: The Nebius project identifier.
             :param name: The filesystem name to match.
@@ -101,19 +123,22 @@ class FilesystemsGroup(RestApiGroup):
 
             :returns: The matching :class:`NebiusFilesystem`, or ``None``.
         """
-        existing = self.list(project_id=project_id, aspects=aspects)
+        resource = get_resource_by_name(client=self.client,
+                                        collection_leaf=self.FILESYSTEMS_LEAF,
+                                        parent_id=project_id, name=name,
+                                        aspects=aspects,
+                                        action="find filesystem by name")
         rtnval: Optional[NebiusFilesystem] = None
-        for fs in existing:
-            if fs.name == name:
-                rtnval = fs
-                break
+        if resource is not None:
+            rtnval = NebiusFilesystem.from_resource(resource)
         return rtnval
 
     def get(self, *, filesystem_id: str,
             aspects: Optional[AspectsNebius] = None
             ) -> NebiusFilesystem:
         """
-            Retrieve a single shared filesystem by identifier.
+            Retrieve a single shared filesystem by identifier
+            (``GET /compute/v1/filesystems/{id}``).
 
             :param filesystem_id: The Nebius filesystem identifier.
             :param aspects: Behaviour control for the call; ``None`` uses
@@ -121,25 +146,31 @@ class FilesystemsGroup(RestApiGroup):
 
             :returns: A :class:`NebiusFilesystem` model.
 
-            :raises: :class:`SemanticError` when the identifier is empty.
+            :raises: :class:`SemanticError` when the identifier is empty;
+                :class:`NebiusApiError` when the filesystem does not exist.
         """
         if filesystem_id is None or len(filesystem_id) == 0:
             raise SemanticError(
                 "'filesystem_id' must be a non-empty string."
             )
 
-        client = self.client
-        leaf = compose_leaf(parts=["v1", "file-storages", filesystem_id])
-        response = client.request(method="GET", leaf=leaf, aspects=aspects)
-        raise_for_status(response=response, action="get filesystem")
-        rtnval = NebiusFilesystem.from_dict(response.json())
+        resource = get_resource(client=self.client,
+                                collection_leaf=self.FILESYSTEMS_LEAF,
+                                resource_id=filesystem_id, aspects=aspects,
+                                action="get filesystem")
+        if resource is None:
+            raise NebiusApiError(
+                "Nebius filesystem {!r} was not found.".format(filesystem_id),
+                status=404)
+        rtnval = NebiusFilesystem.from_resource(resource)
         return rtnval
 
     def create(self, *, spec: NebiusFilesystemSpec,
                aspects: Optional[AspectsNebius] = None
                ) -> Tuple[NebiusFilesystem, NebiusTaskHandle]:
         """
-            Create a shared filesystem idempotently.
+            Create a shared filesystem idempotently
+            (``POST /compute/v1/filesystems``).
 
             An existing filesystem of the same name in the same project is
             returned with a task handle that is already complete (there is
@@ -151,7 +182,13 @@ class FilesystemsGroup(RestApiGroup):
 
             :returns: A tuple of the :class:`NebiusFilesystem` record and
                 a :class:`NebiusTaskHandle`.
+
+            :raises: :class:`SemanticError` when ``spec.type`` names no type;
+                :class:`NebiusApiError` when the call fails or the operation
+                names no filesystem.
         """
+        fs_type = filesystem_type_of(value=spec.type)
+
         existing = self.find_by_name(project_id=spec.parent_id,
                                      name=spec.name, aspects=aspects)
         client = self.client
@@ -165,30 +202,34 @@ class FilesystemsGroup(RestApiGroup):
             return rtnval
 
         body: Dict[str, Any] = {
-            "parent_id": spec.parent_id,
-            "name": spec.name,
-            "size_bytes": spec.size_bytes,
+            "metadata": new_metadata(parent_id=spec.parent_id,
+                                     name=spec.name, labels=spec.labels),
+            "spec": {"sizeBytes": str(int(spec.size_bytes)),
+                     "type": fs_type},
         }
-        if spec.labels is not None:
-            body["labels"] = spec.labels
+        handle = start_operation(client=client, method="POST",
+                                 leaf=self.FILESYSTEMS_LEAF, json_body=body,
+                                 operations_leaf=self.FILESYSTEMS_LEAF
+                                 + "/operations",
+                                 aspects=aspects, action="create filesystem")
+        # Normally named in the first answer; otherwise read from the
+        # finished operation so the created resource is never orphaned.
+        resource_id = created_resource_id(handle=handle, aspects=aspects,
+                                          action="create filesystem")
 
-        response = client.request(method="POST", leaf="/v1/file-storages",
-                                  json_body=body, aspects=aspects)
-        raise_for_status(response=response, action="create filesystem")
-        payload = response.json()
-
-        fs = NebiusFilesystem.from_dict(payload.get("resource", payload))
-        handle = NebiusTaskHandle(
-            operation_id=_operation_id_of(payload=payload), client=client,
-        )
+        fs = NebiusFilesystem(id=resource_id, name=spec.name,
+                              parent_id=spec.parent_id,
+                              size_bytes=int(spec.size_bytes),
+                              status="CREATING", labels=spec.labels,
+                              type=fs_type)
         rtnval = (fs, handle)
         return rtnval
 
     def delete(self, *, filesystem_id: str,
                aspects: Optional[AspectsNebius] = None) -> None:
         """
-            Delete a shared filesystem.  A 404 is treated as
-            already-removed.
+            Delete a shared filesystem and wait for the deletion.  A 404 is
+            treated as already-removed.
 
             :param filesystem_id: The Nebius filesystem identifier.
             :param aspects: Behaviour control for the call; ``None`` uses
@@ -203,11 +244,8 @@ class FilesystemsGroup(RestApiGroup):
                 "'filesystem_id' must be a non-empty string."
             )
 
-        client = self.client
-        leaf = compose_leaf(parts=["v1", "file-storages", filesystem_id])
-        response = client.request(method="DELETE", leaf=leaf, aspects=aspects)
-
-        if is_not_found(response=response):
-            return
-        raise_for_status(response=response, action="delete filesystem")
+        delete_resource(client=self.client,
+                        collection_leaf=self.FILESYSTEMS_LEAF,
+                        resource_id=filesystem_id, aspects=aspects,
+                        action="delete filesystem")
         return

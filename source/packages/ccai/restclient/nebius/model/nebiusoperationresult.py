@@ -29,5 +29,8 @@ class NebiusOperationResult(SchemaObject):
     done = Field(Optional[bool], required=False, default=None)
     status = Field(Optional[str], required=False, default=None)
     error = Field(Optional[str], required=False, default=None)
+    # gRPC code of the finished operation's status (google.rpc.Status.code;
+    # 0 on success), or None while running or when unreadable.
+    code = Field(Optional[int], required=False, default=None)
     resource_id = Field(Optional[str], required=False, default=None)
     metadata = Field(Optional[dict], required=False, default=None)

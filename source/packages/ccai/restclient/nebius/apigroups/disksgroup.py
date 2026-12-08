@@ -21,23 +21,59 @@ from ccai.restclient.base.restapigroup import RestApiGroup
 from ccai.restclient.nebius.aspectsnebius import (
     AspectsNebius
 )
-from ccai.restclient.nebius.nebiusurl import compose_leaf
 from ccai.restclient.nebius.apigroups.groupsupport import (
-    collect_pages, is_not_found, raise_for_status
+    created_resource_id,
+    delete_resource, get_resource, get_resource_by_name, list_resources,
+    start_operation
 )
 from ccai.restclient.nebius.exceptions.nebiusexceptions import NebiusApiError
 from ccai.restclient.nebius.model.nebiusdisk import NebiusDisk
 from ccai.restclient.nebius.model.nebiustaskhandle import NebiusTaskHandle
+from ccai.restclient.nebius.nebiuswire import new_metadata, parse_operation
 from ccai.restclient.nebius.specs.nebiusdiskspec import NebiusDiskSpec
+
+
+# nebius.compute.v1.DiskSpec.DiskType values.
+DISK_TYPES = frozenset({
+    "NETWORK_SSD", "NETWORK_HDD", "NETWORK_SSD_NON_REPLICATED",
+    "NETWORK_SSD_IO_M3",
+})
+
+# Short spellings accepted for a disk type.
+_DISK_TYPE_ALIASES = {
+    "SSD": "NETWORK_SSD",
+    "HDD": "NETWORK_HDD",
+    "NRD": "NETWORK_SSD_NON_REPLICATED",
+}
+
+
+def disk_type_of(*, value: str) -> str:
+    """
+        Normalise a disk type to a ``DiskSpec.DiskType`` name.
+
+        :param value: ``NETWORK_SSD`` or ``network-ssd`` style names, or the
+            aliases ``ssd``, ``hdd``, ``nrd``.
+
+        :returns: The ``DiskType`` name.
+
+        :raises: :class:`SemanticError` when the value names no disk type.
+    """
+    normalised = str(value).strip().upper().replace("-", "_")
+    normalised = _DISK_TYPE_ALIASES.get(normalised, normalised)
+    if normalised not in DISK_TYPES:
+        raise SemanticError(
+            "Unknown Nebius disk type {!r}; known: {}.".format(
+                value, ", ".join(sorted(DISK_TYPES))))
+    rtnval = normalised
+    return rtnval
 
 
 def _operation_id_of(*, payload: Dict[str, Any]) -> str:
     """
-        Extract the operation id from an async-call response payload.
+        Extract the operation id from a ``nebius.common.v1.Operation``.
 
-        Nebius async calls return an operation envelope carrying an
-        ``operation_id`` (or ``id``); a synchronous resource payload
-        carries its own ``id``.
+        Kept for importers of earlier releases; see
+        :func:`ccai.restclient.nebius.nebiuswire.parse_operation`.
 
         :param payload: The response JSON payload.
 
@@ -45,36 +81,30 @@ def _operation_id_of(*, payload: Dict[str, Any]) -> str:
 
         :raises: :class:`NebiusApiError` when no operation id is present.
     """
-    op_id = payload.get("operation_id", None)
-    if op_id is None:
-        operation = payload.get("operation", None)
-        if isinstance(operation, dict):
-            op_id = operation.get("id", None)
-    if op_id is None:
-        op_id = payload.get("id", None)
-    if op_id is None or len(str(op_id)) == 0:
-        raise NebiusApiError(
-            "Nebius async response did not carry an operation id."
-        )
-    rtnval = str(op_id)
+    op_id, _ = parse_operation(payload=payload)
+    rtnval = op_id
     return rtnval
 
 
 class DisksGroup(RestApiGroup):
     """
-        :class:`DisksGroup` exposes the Nebius block-storage disk lifecycle.
-        Create / attach / detach are async — each returns a
-        :class:`NebiusTaskHandle` alongside the typed model.  Delete is a
-        no-op on an unknown id.
+        :class:`DisksGroup` exposes the Nebius block-storage disk lifecycle
+        (``nebius.compute.v1.DiskService``, ``/compute/v1/disks``).  Create
+        returns a :class:`NebiusTaskHandle` alongside the typed model.
+
+        Nebius has no disk attach/detach call: a disk is attached by listing
+        it in the instance's ``spec.secondaryDisks``.  :meth:`attach` and
+        :meth:`detach` update the instance (see :meth:`VmsGroup.attach_disk`).
+        Delete waits for the deletion and is a no-op on an unknown id.
     """
 
-    BASE_LEAF = "/v1"
+    DISKS_LEAF = "/compute/v1/disks"
 
     def list(self, *, project_id: str,
              aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusDisk]:
         """
-            List every disk anchored to a project.
+            List every disk of a project (``GET /compute/v1/disks?parentId=``).
 
             :param project_id: The Nebius project identifier.
             :param aspects: Behaviour control for the call; ``None`` uses
@@ -87,36 +117,48 @@ class DisksGroup(RestApiGroup):
         if project_id is None or len(project_id) == 0:
             raise SemanticError("'project_id' must be a non-empty string.")
 
-        client = self.client
-        leaf = "/v1/disks"
-
-        aspects = self.client.resolve_aspects(aspects=aspects)
-
-        def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
-            params: Dict[str, str] = {
-                "parent_id": project_id,
-                "page_size": str(aspects.page_size),
-            }
-            if cursor is not None:
-                params["page_token"] = cursor
-            response = client.request(method="GET", leaf=leaf,
-                                      params=params, aspects=aspects)
-            raise_for_status(response=response, action="list disks")
-            rtnval = response.json()
-            return rtnval
-
-        raw_items = collect_pages(fetch_page=_fetch)
+        raw_items = list_resources(client=self.client, leaf=self.DISKS_LEAF,
+                                   params={"parentId": project_id},
+                                   aspects=aspects, action="list disks")
         out: List[NebiusDisk] = []
         for entry in raw_items:
-            out.append(NebiusDisk.from_dict(entry))
+            out.append(NebiusDisk.from_resource(entry))
         rtnval = out
+        return rtnval
+
+    def get(self, *, disk_id: str,
+            aspects: Optional[AspectsNebius] = None) -> NebiusDisk:
+        """
+            Read one disk (``GET /compute/v1/disks/{id}``).
+
+            :param disk_id: The Nebius disk identifier.
+            :param aspects: Behaviour control for the call; ``None`` uses
+                the client's aspects.
+
+            :returns: A :class:`NebiusDisk`.
+
+            :raises: :class:`SemanticError` when ``disk_id`` is empty;
+                :class:`NebiusApiError` when the disk does not exist.
+        """
+        if disk_id is None or len(disk_id) == 0:
+            raise SemanticError("'disk_id' must be a non-empty string.")
+
+        resource = get_resource(client=self.client,
+                                collection_leaf=self.DISKS_LEAF,
+                                resource_id=disk_id, aspects=aspects,
+                                action="get disk")
+        if resource is None:
+            raise NebiusApiError(
+                "Nebius disk {!r} was not found.".format(disk_id), status=404)
+        rtnval = NebiusDisk.from_resource(resource)
         return rtnval
 
     def find_by_name(self, *, project_id: str, name: str,
                      aspects: Optional[AspectsNebius] = None
                      ) -> Optional[NebiusDisk]:
         """
-            Find a disk by name within a project.
+            Find a disk by name within a project
+            (``GET /compute/v1/disks/get-by-name``).
 
             :param project_id: The Nebius project identifier.
             :param name: The disk name to match.
@@ -125,45 +167,56 @@ class DisksGroup(RestApiGroup):
 
             :returns: The matching :class:`NebiusDisk`, or ``None``.
         """
-        existing = self.list(project_id=project_id, aspects=aspects)
+        resource = get_resource_by_name(client=self.client,
+                                        collection_leaf=self.DISKS_LEAF,
+                                        parent_id=project_id, name=name,
+                                        aspects=aspects,
+                                        action="find disk by name")
         rtnval: Optional[NebiusDisk] = None
-        for disk in existing:
-            if disk.name == name:
-                rtnval = disk
-                break
+        if resource is not None:
+            rtnval = NebiusDisk.from_resource(resource)
         return rtnval
 
     def create(self, *, spec: NebiusDiskSpec,
                aspects: Optional[AspectsNebius] = None
                ) -> Tuple[NebiusDisk, NebiusTaskHandle]:
         """
-            Create a disk.
+            Create a disk (``POST /compute/v1/disks``).
 
             :param spec: The :class:`NebiusDiskSpec` request payload.
             :param aspects: Behaviour control for the call; ``None`` uses
                 the client's aspects.
 
-            :returns: A tuple of the :class:`NebiusDisk` record and the
+            :returns: A tuple of the :class:`NebiusDisk` record (built from
+                the request and the operation's ``resourceId``) and the
                 :class:`NebiusTaskHandle` tracking creation.
+
+            :raises: :class:`SemanticError` when ``spec.type`` names no disk
+                type; :class:`NebiusApiError` when the call fails or the
+                operation names no disk.
         """
-        client = self.client
+        disk_type = disk_type_of(value=spec.type)
+
         body: Dict[str, Any] = {
-            "parent_id": spec.parent_id,
-            "name": spec.name,
-            "size_bytes": spec.size_bytes,
-            "type": spec.type,
+            "metadata": new_metadata(parent_id=spec.parent_id,
+                                     name=spec.name, labels=spec.labels),
+            "spec": {"sizeBytes": str(int(spec.size_bytes)),
+                     "type": disk_type},
         }
-        if spec.labels is not None:
-            body["labels"] = spec.labels
+        handle = start_operation(client=self.client, method="POST",
+                                 leaf=self.DISKS_LEAF, json_body=body,
+                                 operations_leaf=self.DISKS_LEAF
+                                 + "/operations",
+                                 aspects=aspects, action="create disk")
+        # Normally named in the first answer; otherwise read from the
+        # finished operation so the created resource is never orphaned.
+        resource_id = created_resource_id(handle=handle, aspects=aspects,
+                                          action="create disk")
 
-        response = client.request(method="POST", leaf="/v1/disks",
-                                  json_body=body, aspects=aspects)
-        raise_for_status(response=response, action="create disk")
-        payload = response.json()
-
-        disk = NebiusDisk.from_dict(payload.get("resource", payload))
-        handle = NebiusTaskHandle(operation_id=_operation_id_of(payload=payload),
-                                  client=client)
+        disk = NebiusDisk(id=resource_id, name=spec.name,
+                          parent_id=spec.parent_id,
+                          size_bytes=int(spec.size_bytes), type=disk_type,
+                          status="CREATING", labels=spec.labels)
         rtnval = (disk, handle)
         return rtnval
 
@@ -171,72 +224,56 @@ class DisksGroup(RestApiGroup):
                aspects: Optional[AspectsNebius] = None
                ) -> NebiusTaskHandle:
         """
-            Attach a disk to an instance.
+            Attach a disk to an instance (read-write).
 
             :param disk_id: The Nebius disk identifier.
             :param instance_id: The Nebius VM identifier.
             :param aspects: Behaviour control for the call; ``None`` uses
                 the client's aspects.
 
-            :returns: A :class:`NebiusTaskHandle` tracking the attach.
+            :returns: A :class:`NebiusTaskHandle` tracking the instance
+                update (already complete when the disk was attached).
 
             :raises: :class:`SemanticError` when an identifier is empty.
         """
-        if disk_id is None or len(disk_id) == 0:
-            raise SemanticError("'disk_id' must be a non-empty string.")
-        if instance_id is None or len(instance_id) == 0:
-            raise SemanticError("'instance_id' must be a non-empty string.")
-
-        client = self.client
-        leaf = compose_leaf(parts=["v1", "disks", disk_id, "attach"])
-        body: Dict[str, Any] = {"instance_id": instance_id}
-        response = client.request(method="POST", leaf=leaf, json_body=body,
-                                  aspects=aspects)
-        raise_for_status(response=response, action="attach disk")
-        handle = NebiusTaskHandle(
-            operation_id=_operation_id_of(payload=response.json()),
-            client=client,
-        )
-        rtnval = handle
+        rtnval = self.client.vms.attach_disk(vm_id=instance_id,
+                                             disk_id=disk_id,
+                                             aspects=aspects)
         return rtnval
 
     def detach(self, *, disk_id: str, instance_id: str,
+               stop_if_running: bool = False,
                aspects: Optional[AspectsNebius] = None
                ) -> NebiusTaskHandle:
         """
-            Detach a disk from an instance.
+            Detach a disk from an instance.  The instance must be stopped
+            (see :meth:`VmsGroup.detach_disk`).
 
             :param disk_id: The Nebius disk identifier.
             :param instance_id: The Nebius VM identifier.
+            :param stop_if_running: Opt in to stop a running instance, detach
+                and start it again.
             :param aspects: Behaviour control for the call; ``None`` uses
                 the client's aspects.
 
-            :returns: A :class:`NebiusTaskHandle` tracking the detach.
+            :returns: A :class:`NebiusTaskHandle` tracking the instance
+                update (already complete when the disk was not attached).
 
-            :raises: :class:`SemanticError` when an identifier is empty.
+            :raises: :class:`SemanticError` when an identifier is empty;
+                :class:`NebiusApiError` when the instance is not stopped and
+                ``stop_if_running`` is off.
         """
-        if disk_id is None or len(disk_id) == 0:
-            raise SemanticError("'disk_id' must be a non-empty string.")
-        if instance_id is None or len(instance_id) == 0:
-            raise SemanticError("'instance_id' must be a non-empty string.")
-
-        client = self.client
-        leaf = compose_leaf(parts=["v1", "disks", disk_id, "detach"])
-        body: Dict[str, Any] = {"instance_id": instance_id}
-        response = client.request(method="POST", leaf=leaf, json_body=body,
-                                  aspects=aspects)
-        raise_for_status(response=response, action="detach disk")
-        handle = NebiusTaskHandle(
-            operation_id=_operation_id_of(payload=response.json()),
-            client=client,
-        )
-        rtnval = handle
+        rtnval = self.client.vms.detach_disk(vm_id=instance_id,
+                                             disk_id=disk_id,
+                                             stop_if_running=stop_if_running,
+                                             aspects=aspects)
         return rtnval
 
     def delete(self, *, disk_id: str,
                aspects: Optional[AspectsNebius] = None) -> None:
         """
-            Delete a disk.  A 404 is treated as already-removed.
+            Delete a disk and wait for the deletion.  A 404 is treated as
+            already-removed.
 
             :param disk_id: The Nebius disk identifier.
             :param aspects: Behaviour control for the call; ``None`` uses
@@ -249,11 +286,7 @@ class DisksGroup(RestApiGroup):
         if disk_id is None or len(disk_id) == 0:
             raise SemanticError("'disk_id' must be a non-empty string.")
 
-        client = self.client
-        leaf = compose_leaf(parts=["v1", "disks", disk_id])
-        response = client.request(method="DELETE", leaf=leaf, aspects=aspects)
-
-        if is_not_found(response=response):
-            return
-        raise_for_status(response=response, action="delete disk")
+        delete_resource(client=self.client, collection_leaf=self.DISKS_LEAF,
+                        resource_id=disk_id, aspects=aspects,
+                        action="delete disk")
         return

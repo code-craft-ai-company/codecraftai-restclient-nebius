@@ -19,7 +19,13 @@ from ccai.restclient.base.schemafield import Field
 
 class NebiusSecurityGroupSpec(SchemaObject):
     """
-        Request payload to create a Nebius security group.
+        Request payload to create a Nebius security group
+        (``nebius.vpc.v1.CreateSecurityGroupRequest``) and its rules.
+
+        ``ingress_rules`` and ``egress_rules`` hold
+        :class:`ccai.restclient.nebius.specs.nebiussecurityrulespec.NebiusSecurityRuleSpec`
+        instances or flat rule dicts; each becomes a
+        ``nebius.vpc.v1.SecurityRule`` resource under the group.
     """
 
     vpc_id = Field(str, required=True)
