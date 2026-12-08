@@ -19,7 +19,12 @@ from ccai.restclient.base.schemafield import Field
 
 class NebiusDiskSpec(SchemaObject):
     """
-        Request payload to create a Nebius block-storage disk.
+        Request payload to create a Nebius block-storage disk
+        (``nebius.compute.v1.CreateDiskRequest``).  ``type`` is a
+        ``DiskSpec.DiskType`` (``NETWORK_SSD``, ``NETWORK_HDD``,
+        ``NETWORK_SSD_NON_REPLICATED``, ``NETWORK_SSD_IO_M3``); the
+        lower-case/dashed spelling (``network-ssd``) and the short aliases
+        ``ssd``/``hdd`` are accepted.
     """
 
     parent_id = Field(str, required=True)

@@ -35,12 +35,17 @@ shape with conventional IaaS providers that it slots into the neutral
 the GPU/RDMA dimensions covered by `CloudAcceleratorSpec` and
 `CloudInterconnect`.
 
-The client covers project enumeration, VPC/subnet/security-group lifecycle,
-SSH-key registration, image lookup, instance launch/inspect/terminate,
-disk provisioning and attachment, placement-group creation (with
-interconnect kind), and native shared-filesystem provisioning and mount
-target management. Long-running operations return typed `NebiusTaskHandle`
-instances.
+The client covers tenant/project enumeration, network (VPC)/subnet/
+security-group and security-rule lifecycle, image lookup, instance
+launch/inspect/start/stop/terminate, instance network-interface security
+groups, disk provisioning and attachment, GPU clusters (exposed as
+placement groups, with the InfiniBand fabric), and shared filesystems
+attached to instances. SSH keys are a client-side registry rendered into
+cloud-init (Nebius has no SSH-key resource); mount targets do not exist in
+Nebius and raise `NotImplementedError`. Long-running operations return
+typed `NebiusTaskHandle` instances polling `<collection>/operations/{id}`.
+Request shapes follow github.com/nebius/api and
+https://api.nebius.cloud/openapi.json (see README "API Source").
 
 Transport is REST built on `RestClientBase`. Every behaviour-bearing
 method accepts `aspects: AspectsRest = DEFAULT_NEBIUS_ASPECTS`. Credentials
@@ -91,24 +96,25 @@ For the Nebius client the decision is: **hand-author the typed models**.
 
 Rationale:
 
-- Nebius does not publish a single consolidated, stable, machine-consumable
-  OpenAPI document for the IaaS control plane covered by this client
-  (projects, VPC/subnet/security-group, SSH keys, images, instances, disks,
-  placement groups, native shared filesystems). The surface is documented
-  prose-first.
-- The client only needs a small, well-bounded subset of the API. A
-  hand-authored model set (`model/` + `specs/`) keeps the typed surface
+- Nebius's API contract is protocol buffers (github.com/nebius/api); the
+  REST gateway at `https://api.nebius.cloud` is generated from them and
+  serves an OpenAPI document (`https://api.nebius.cloud/openapi.json`).
+  The client covers a small subset of that surface, and several neutral
+  operations (VPC CIDR, rule sets, SSH keys, mount targets) map onto more
+  than one Nebius call, so generated models would not remove the
+  hand-written mapping.
+- A hand-authored model set (`model/` + `specs/`) keeps the typed surface
   minimal, readable, and aligned with the Code Craft AI coding standards
-  (one `SchemaObject` class per lowercase-no-underscore file).
-- This mirrors the `codecraftai-restclient-twingate` precedent, where the
-  honest deviation was recorded because Twingate publishes no OpenAPI.
+  (one `SchemaObject` class per lowercase-no-underscore file). Every model
+  reads the `{metadata, spec, status}` resource envelope in a
+  `from_resource` classmethod; field names cite the proto messages.
 
 Consequence: there is no `_codegen/` / `_spec/` tree in this package (unlike
 `codecraftai-restclient-tailscale`, which imports the published Tailscale
-OpenAPI). When Nebius publishes a consolidated OpenAPI document, a future
-spec revision may introduce a codegen importer; until then the models under
+OpenAPI). A future spec revision may introduce a codegen importer for the
+Nebius OpenAPI document; until then the models under
 `source/packages/ccai/restclient/nebius/model/` and `.../specs/` are
-hand-authored from the documented API and are maintained by hand.
+maintained by hand against the proto definitions.
 
 # Project Specific Rules
 

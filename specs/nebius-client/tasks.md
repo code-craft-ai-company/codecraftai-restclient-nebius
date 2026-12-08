@@ -52,3 +52,15 @@
 ## Integration
 
 - [x] 29. Smoke-test fixture for live Nebius API.
+
+## D80 — Conformance to the Public Nebius API
+
+- [x] 30. Map every group onto the public API (nebius/api protos, OpenAPI document).
+- [x] 31. Operations per collection; idempotency keys on mutations; camelCase paging.
+- [x] 32. Security rules as resources; `set_rules` as a create-then-delete diff.
+- [x] 33. Security groups on the instance's network interface (`vms.set_security_groups`).
+- [x] 34. Disk/filesystem attach and labels via resource `Update` with `X-ResetMask`.
+- [x] 35. Tests against real request/response shapes (`test_nebiusapi.py`).
+- [ ] 36. Check against a real Nebius tenant (pool without `sourcePoolId`, managed boot disk, hot attach).
+- [x] 37. Review fixes: signed service-account JWT per exchange, static-token form, stopped-VM checks, READ_WRITE only, project-scoped name lookups, operation codes, strict IPv4 rule CIDRs.
+- [x] 38. `vms.launch` takes secondary disks and filesystems at creation.

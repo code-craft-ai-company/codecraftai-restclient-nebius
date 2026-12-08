@@ -52,8 +52,10 @@ def test_jwt_exchange_mints_token_and_injects_bearer():
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/projects".format(TEST_BASE),
-                 json={"items": [{"id": "p1", "name": "proj"}]})
+        mock.get("{}/iam/v1/tenants".format(TEST_BASE),
+                 json={"items": [{"metadata": {"id": "tenant-1"}}]})
+        mock.get("{}/iam/v1/projects".format(TEST_BASE),
+                 json={"items": [{"metadata": {"id": "p1", "name": "proj"}}]})
 
         projects = client.projects.list()
 
@@ -75,8 +77,11 @@ def test_token_reused_within_lifetime():
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/regions".format(TEST_BASE),
-                 json={"items": [{"id": "r1"}]})
+        mock.get("{}/iam/v1/tenants".format(TEST_BASE),
+                 json={"items": [{"metadata": {"id": "tenant-1"}}]})
+        mock.get("{}/iam/v1/projects".format(TEST_BASE),
+                 json={"items": [{"metadata": {"id": "p1"},
+                                  "spec": {"region": "r1"}}]})
 
         client.regions.list()
         client.regions.list()
@@ -95,8 +100,11 @@ def test_token_reminted_when_expired():
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/regions".format(TEST_BASE),
-                 json={"items": [{"id": "r1"}]})
+        mock.get("{}/iam/v1/tenants".format(TEST_BASE),
+                 json={"items": [{"metadata": {"id": "tenant-1"}}]})
+        mock.get("{}/iam/v1/projects".format(TEST_BASE),
+                 json={"items": [{"metadata": {"id": "p1"},
+                                  "spec": {"region": "r1"}}]})
 
         client.regions.list()
         # Force the cached token to look expired.
@@ -130,7 +138,7 @@ def test_persistent_401_reclassified():
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/projects".format(TEST_BASE), status_code=401,
+        mock.get("{}/iam/v1/tenants".format(TEST_BASE), status_code=401,
                  json={"error": "unauthorized"})
         with testbase.raises(NebiusAuthenticationError):
             client.projects.list()
@@ -145,7 +153,7 @@ def test_403_reclassified():
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/projects".format(TEST_BASE), status_code=403,
+        mock.get("{}/iam/v1/tenants".format(TEST_BASE), status_code=403,
                  json={"error": "forbidden"})
         with testbase.raises(NebiusAuthenticationError):
             client.projects.list()

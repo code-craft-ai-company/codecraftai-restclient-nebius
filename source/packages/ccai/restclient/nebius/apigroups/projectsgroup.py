@@ -12,57 +12,64 @@ __copyright__ = "Copyright 2026, Code Craft AI LLC"
 __credits__ = []
 
 
-from typing import Any, Dict, List, Optional
+from typing import List, Optional
 
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
     AspectsNebius
 )
-from ccai.restclient.nebius.apigroups.groupsupport import (
-    collect_pages, raise_for_status
-)
+from ccai.restclient.nebius.apigroups.groupsupport import list_resources
 from ccai.restclient.nebius.model.nebiusproject import NebiusProject
 
 
 class ProjectsGroup(RestApiGroup):
     """
-        :class:`ProjectsGroup` exposes the Nebius project enumeration
-        endpoint.  Projects are the apex parent-id used to anchor every
-        other resource.
+        :class:`ProjectsGroup` exposes Nebius project enumeration
+        (``nebius.iam.v1.ProjectService.List``,
+        ``GET /iam/v1/projects?parentId=<tenant>``).  Projects are the apex
+        parent-id used to anchor every other resource.
     """
 
-    BASE_LEAF = "/v1"
+    PROJECTS_LEAF = "/iam/v1/projects"
+    TENANTS_LEAF = "/iam/v1/tenants"
 
-    def list(self, *,
+    def list(self, *, tenant_id: Optional[str] = None,
              aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusProject]:
         """
-            List every project visible to the credential.
+            List the projects visible to the credential.
 
+            :param tenant_id: The tenant whose projects to list.  When
+                ``None``, the tenants visible to the credential are listed
+                first (``GET /iam/v1/tenants``) and the projects of each are
+                collected.
             :param aspects: Behaviour control for the call; ``None`` uses
                 the client's aspects.
 
             :returns: A list of :class:`NebiusProject` models.
         """
-        client = self.client
-        leaf = "/v1/projects"
+        tenant_ids: List[str] = []
+        if tenant_id is not None and len(tenant_id) > 0:
+            tenant_ids.append(tenant_id)
+        else:
+            tenants = list_resources(client=self.client,
+                                     leaf=self.TENANTS_LEAF, params={},
+                                     aspects=aspects, action="list tenants")
+            for tenant in tenants:
+                tenant_meta = tenant.get("metadata", None) or {}
+                found_id = tenant_meta.get("id", None)
+                if isinstance(found_id, str) and len(found_id) > 0:
+                    tenant_ids.append(found_id)
 
-        aspects = self.client.resolve_aspects(aspects=aspects)
-
-        def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
-            params: Dict[str, str] = {"page_size": str(aspects.page_size)}
-            if cursor is not None:
-                params["page_token"] = cursor
-            response = client.request(method="GET", leaf=leaf,
-                                      params=params, aspects=aspects)
-            raise_for_status(response=response, action="list projects")
-            rtnval = response.json()
-            return rtnval
-
-        raw_items = collect_pages(fetch_page=_fetch)
         out: List[NebiusProject] = []
-        for entry in raw_items:
-            out.append(NebiusProject.from_dict(entry))
+        for parent_id in tenant_ids:
+            raw_items = list_resources(client=self.client,
+                                       leaf=self.PROJECTS_LEAF,
+                                       params={"parentId": parent_id},
+                                       aspects=aspects,
+                                       action="list projects")
+            for entry in raw_items:
+                out.append(NebiusProject.from_resource(entry))
         rtnval = out
         return rtnval

@@ -19,7 +19,12 @@ from ccai.restclient.base.schemafield import Field
 
 class NebiusMountTargetSpec(SchemaObject):
     """
-        Request payload to create a Nebius shared-filesystem mount target.
+        Request payload of the former shared-filesystem mount target.
+
+        The public Nebius API has no mount-target resource: a filesystem is
+        attached to an instance (``InstanceSpec.filesystems``) and mounted in
+        the guest by its mount tag.  Kept so existing imports keep working;
+        see :meth:`VmsGroup.attach_filesystem`.
     """
 
     filesystem_id = Field(str, required=True)

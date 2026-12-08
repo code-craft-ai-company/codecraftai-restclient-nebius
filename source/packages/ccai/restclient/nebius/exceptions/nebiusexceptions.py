@@ -25,20 +25,27 @@ class NebiusApiError(RuntimeError):
 
         :ivar status: The HTTP status code, or ``None`` when not applicable.
         :ivar body: The response body text, or ``None``.
+        :ivar code: The canonical gRPC status code from the Nebius error body
+            ``{"code": ..., "message": ...}`` or from a failed operation's
+            ``status.code`` (https://docs.nebius.com/rest-api/errors), or
+            ``None``.
     """
 
     def __init__(self, message: str, *, status: Optional[int] = None,
-                 body: Optional[str] = None) -> None:
+                 body: Optional[str] = None,
+                 code: Optional[int] = None) -> None:
         """
             Initialize a NebiusApiError.
 
             :param message: The human-readable error message.
             :param status: The HTTP status code.
             :param body: The response body text.
+            :param code: The canonical gRPC status code, when known.
         """
         super().__init__(message)
         self.status: Optional[int] = status
         self.body: Optional[str] = body
+        self.code: Optional[int] = code
         return
 
 

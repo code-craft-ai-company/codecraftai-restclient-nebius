@@ -12,56 +12,47 @@ __copyright__ = "Copyright 2026, Code Craft AI LLC"
 __credits__ = []
 
 
-from typing import Any, Dict, List, Optional
+from typing import Dict, List, Optional
 
 from ccai.restclient.base.restapigroup import RestApiGroup
 
 from ccai.restclient.nebius.aspectsnebius import (
     AspectsNebius
 )
-from ccai.restclient.nebius.apigroups.groupsupport import (
-    collect_pages, raise_for_status
-)
 from ccai.restclient.nebius.model.nebiusregion import NebiusRegion
 
 
 class RegionsGroup(RestApiGroup):
     """
-        :class:`RegionsGroup` exposes the Nebius region enumeration
-        endpoint.
+        :class:`RegionsGroup` lists Nebius regions.
+
+        The public Nebius API has no region service: a region is an attribute
+        of a project (``nebius.iam.v1.ContainerSpec.region``).  ``list``
+        therefore returns the distinct regions of the projects visible to the
+        credential (see :meth:`ProjectsGroup.list`).
     """
 
-    BASE_LEAF = "/v1"
-
-    def list(self, *,
+    def list(self, *, tenant_id: Optional[str] = None,
              aspects: Optional[AspectsNebius] = None
              ) -> List[NebiusRegion]:
         """
-            List every Nebius region.
+            List the regions of the projects visible to the credential.
 
+            :param tenant_id: Optional tenant to restrict the projects to.
             :param aspects: Behaviour control for the call; ``None`` uses
                 the client's aspects.
 
-            :returns: A list of :class:`NebiusRegion` models.
+            :returns: A list of :class:`NebiusRegion` models (``id`` and
+                ``name`` are the region name, e.g. ``eu-north1``), in the
+                order first seen.
         """
-        client = self.client
-        leaf = "/v1/regions"
-
-        aspects = self.client.resolve_aspects(aspects=aspects)
-
-        def _fetch(cursor: Optional[str]) -> Dict[str, Any]:
-            params: Dict[str, str] = {"page_size": str(aspects.page_size)}
-            if cursor is not None:
-                params["page_token"] = cursor
-            response = client.request(method="GET", leaf=leaf,
-                                      params=params, aspects=aspects)
-            raise_for_status(response=response, action="list regions")
-            rtnval = response.json()
-            return rtnval
-
-        raw_items = collect_pages(fetch_page=_fetch)
-        out: List[NebiusRegion] = []
-        for entry in raw_items:
-            out.append(NebiusRegion.from_dict(entry))
-        rtnval = out
+        projects = self.client.projects.list(tenant_id=tenant_id,
+                                             aspects=aspects)
+        seen: Dict[str, NebiusRegion] = {}
+        for project in projects:
+            region = project.region_id
+            if region is None or len(region) == 0 or region in seen:
+                continue
+            seen[region] = NebiusRegion(id=region, name=region)
+        rtnval = list(seen.values())
         return rtnval

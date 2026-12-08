@@ -44,16 +44,17 @@ def test_wait_reaches_done_after_running_states():
         record stays on ``handle.last_result``.
     """
     client = make_client()
-    handle = NebiusTaskHandle(operation_id="op-1", client=client)
+    handle = NebiusTaskHandle(operation_id="op-1", client=client,
+                              operations_leaf="/compute/v1/instances/operations")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
         responses = [
-            {"json": {"id": "op-1", "status": "RUNNING"}},
-            {"json": {"id": "op-1", "status": "RUNNING"}},
-            {"json": {"id": "op-1", "status": "DONE",
-                      "resource_id": "vm-99"}},
+            {"json": {"id": "op-1"}},
+            {"json": {"id": "op-1"}},
+            {"json": {"id": "op-1", "status": {"code": 0},
+                      "resourceId": "vm-99"}},
         ]
-        mock.get("{}/v1/operations/op-1".format(TEST_BASE), responses)
+        mock.get("{}/compute/v1/instances/operations/op-1".format(TEST_BASE), responses)
 
         result = handle.wait(aspects=client.aspects)
 
@@ -74,19 +75,22 @@ def test_wait_terminates_on_failed():
         :class:`TaskResult` carrying the error text.
     """
     client = make_client()
-    handle = NebiusTaskHandle(operation_id="op-2", client=client)
+    handle = NebiusTaskHandle(operation_id="op-2", client=client,
+                              operations_leaf="/compute/v1/instances/operations")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/operations/op-2".format(TEST_BASE),
-                 json={"id": "op-2", "status": "FAILED",
-                       "error": "capacity exhausted"})
+        mock.get("{}/compute/v1/instances/operations/op-2".format(TEST_BASE),
+                 json={"id": "op-2",
+                       "status": {"code": 8,
+                                  "message": "capacity exhausted"}})
 
         result = handle.wait(aspects=client.aspects)
 
     assert result.state == TaskState.FAILED
-    assert result.error == "capacity exhausted"
+    assert result.error == "RESOURCE_EXHAUSTED (8): capacity exhausted"
     assert handle.last_result.status == "FAILED"
-    assert handle.last_result.error == "capacity exhausted"
+    assert handle.last_result.error == \
+        "RESOURCE_EXHAUSTED (8): capacity exhausted"
     return
 
 
@@ -96,11 +100,12 @@ def test_wait_times_out_when_never_terminal():
         terminal state is observed.
     """
     client = make_client()
-    handle = NebiusTaskHandle(operation_id="op-3", client=client)
+    handle = NebiusTaskHandle(operation_id="op-3", client=client,
+                              operations_leaf="/compute/v1/instances/operations")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/operations/op-3".format(TEST_BASE),
-                 json={"id": "op-3", "status": "RUNNING"})
+        mock.get("{}/compute/v1/instances/operations/op-3".format(TEST_BASE),
+                 json={"id": "op-3"})
 
         with testbase.raises(TimeoutError):
             handle.wait(aspects=client.aspects)
@@ -113,12 +118,13 @@ def test_done_flag_without_explicit_status():
         which ``wait`` reports as a SUCCEEDED :class:`TaskResult`.
     """
     client = make_client()
-    handle = NebiusTaskHandle(operation_id="op-4", client=client)
+    handle = NebiusTaskHandle(operation_id="op-4", client=client,
+                              operations_leaf="/compute/v1/instances/operations")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/operations/op-4".format(TEST_BASE),
-                 json={"id": "op-4", "done": True,
-                       "metadata": {"resource_id": "disk-7"}})
+        mock.get("{}/compute/v1/instances/operations/op-4".format(TEST_BASE),
+                 json={"id": "op-4", "status": {"code": 0},
+                       "resourceId": "disk-7"})
 
         result = handle.wait(aspects=client.aspects)
 

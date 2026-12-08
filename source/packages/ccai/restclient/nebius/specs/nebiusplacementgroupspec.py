@@ -19,10 +19,20 @@ from ccai.restclient.base.schemafield import Field
 
 class NebiusPlacementGroupSpec(SchemaObject):
     """
-        Request payload to create a Nebius IB-enabled placement group.
+        Request payload to create a Nebius GPU cluster
+        (``nebius.compute.v1.CreateGpuClusterRequest``), the Nebius resource
+        behind this package's "placement group".
+
+        ``infiniband_fabric`` is ``GpuClusterSpec.infinibandFabric``, the
+        physical InfiniBand fabric (e.g. ``fabric-3``; see
+        https://docs.nebius.com/compute/clusters/gpu#fabrics).  When it is not
+        set, ``interconnect`` is sent as the fabric unless it is a generic
+        kind (``infiniband``, ``ib``, ``rdma``), in which case no fabric is
+        sent.
     """
 
     parent_id = Field(str, required=True)
     name = Field(str, required=True)
     interconnect = Field(str, required=True)
     labels = Field(Optional[dict], required=False, default=None)
+    infiniband_fabric = Field(Optional[str], required=False, default=None)

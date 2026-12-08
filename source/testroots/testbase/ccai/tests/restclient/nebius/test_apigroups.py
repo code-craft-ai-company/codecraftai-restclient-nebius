@@ -39,7 +39,8 @@ from ccai.restclient.nebius.specs.nebiusmounttargetspec import (
 )
 
 from .testsupport import (
-    TEST_BASE, make_client, register_token_exchange
+    TEST_BASE, make_client, register_done_operations,
+    register_token_exchange
 )
 
 
@@ -50,12 +51,14 @@ def test_list_projects_follows_paging_cursor():
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
+        mock.get("{}/iam/v1/tenants".format(TEST_BASE),
+                 json={"items": [{"metadata": {"id": "tenant-1"}}]})
         responses = [
-            {"json": {"items": [{"id": "p1"}],
-                      "next_page_token": "tok2"}},
-            {"json": {"items": [{"id": "p2"}]}},
+            {"json": {"items": [{"metadata": {"id": "p1"}}],
+                      "nextPageToken": "tok2"}},
+            {"json": {"items": [{"metadata": {"id": "p2"}}]}},
         ]
-        mock.get("{}/v1/projects".format(TEST_BASE), responses)
+        mock.get("{}/iam/v1/projects".format(TEST_BASE), responses)
 
         projects = client.projects.list()
 
@@ -74,10 +77,9 @@ def test_create_vpc_is_idempotent_by_name():
                          ipv4_cidr_block="10.0.0.0/16")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/vpcs".format(TEST_BASE),
-                 json={"items": [{"id": "vpc-existing", "name": "vpc-a",
-                                  "ipv4_cidr_block": "10.0.0.0/16"}]})
-        post_marker = mock.post("{}/v1/vpcs".format(TEST_BASE),
+        mock.get("{}/vpc/v1/networks/get-by-name".format(TEST_BASE),
+                 json={"metadata": {"id": "vpc-existing", "name": "vpc-a"}})
+        post_marker = mock.post("{}/vpc/v1/networks".format(TEST_BASE),
                                 json={"id": "should-not-be-used"})
 
         vpc = client.vpcs.create(spec=spec)
@@ -96,10 +98,19 @@ def test_create_vpc_posts_when_absent():
                          ipv4_cidr_block="10.1.0.0/16")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/vpcs".format(TEST_BASE), json={"items": []})
-        mock.post("{}/v1/vpcs".format(TEST_BASE),
-                  json={"id": "vpc-new-id", "name": "vpc-new",
-                        "ipv4_cidr_block": "10.1.0.0/16"})
+        register_done_operations(mock=mock)
+        mock.get("{}/vpc/v1/networks/get-by-name".format(TEST_BASE),
+                 status_code=404, json={"code": 5, "message": "not found"})
+        mock.get("{}/vpc/v1/pools/get-by-name".format(TEST_BASE),
+                 status_code=404, json={"code": 5, "message": "not found"})
+        mock.post("{}/vpc/v1/pools".format(TEST_BASE),
+                  json={"id": "op-pool", "resourceId": "pool-new-id"})
+        mock.post("{}/vpc/v1/networks".format(TEST_BASE),
+                  json={"id": "op-net", "resourceId": "vpc-new-id"})
+        mock.get("{}/vpc/v1/networks/vpc-new-id".format(TEST_BASE),
+                 json={"metadata": {"id": "vpc-new-id", "name": "vpc-new"},
+                       "spec": {"ipv4PrivatePools": {
+                           "pools": [{"id": "pool-new-id"}]}}})
 
         vpc = client.vpcs.create(spec=spec)
 
@@ -118,8 +129,13 @@ def test_create_subnet_rejects_uncontained_cidr():
                             zone_id="zone-a")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/vpcs/vpc-1".format(TEST_BASE),
-                 json={"id": "vpc-1", "ipv4_cidr_block": "10.0.0.0/16"})
+        mock.get("{}/vpc/v1/networks/vpc-1".format(TEST_BASE),
+                 json={"metadata": {"id": "vpc-1", "parentId": "proj-1"},
+                       "spec": {"ipv4PrivatePools": {
+                           "pools": [{"id": "pool-1"}]}}})
+        mock.get("{}/vpc/v1/pools/pool-1".format(TEST_BASE),
+                 json={"metadata": {"id": "pool-1"},
+                       "spec": {"cidrs": [{"cidr": "10.0.0.0/16"}]}})
 
         with testbase.raises(NebiusCidrValidationError):
             client.subnets.create(spec=spec)
@@ -136,11 +152,21 @@ def test_create_subnet_accepts_contained_cidr():
                             zone_id="zone-a")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/vpcs/vpc-1".format(TEST_BASE),
-                 json={"id": "vpc-1", "ipv4_cidr_block": "10.0.0.0/16"})
-        mock.get("{}/v1/subnets".format(TEST_BASE), json={"items": []})
-        mock.post("{}/v1/subnets".format(TEST_BASE),
-                  json={"id": "sub-id", "name": "sub-a"})
+        mock.get("{}/vpc/v1/networks/vpc-1".format(TEST_BASE),
+                 json={"metadata": {"id": "vpc-1", "parentId": "proj-1"},
+                       "spec": {"ipv4PrivatePools": {
+                           "pools": [{"id": "pool-1"}]}}})
+        mock.get("{}/vpc/v1/pools/pool-1".format(TEST_BASE),
+                 json={"metadata": {"id": "pool-1"},
+                       "spec": {"cidrs": [{"cidr": "10.0.0.0/16"}]}})
+        register_done_operations(mock=mock)
+        mock.get("{}/vpc/v1/subnets/get-by-name".format(TEST_BASE),
+                 status_code=404, json={"code": 5, "message": "not found"})
+        mock.post("{}/vpc/v1/subnets".format(TEST_BASE),
+                  json={"id": "op-sub", "resourceId": "sub-id"})
+        mock.get("{}/vpc/v1/subnets/sub-id".format(TEST_BASE),
+                 json={"metadata": {"id": "sub-id", "name": "sub-a"},
+                       "spec": {"networkId": "vpc-1"}})
 
         subnet = client.subnets.create(spec=spec)
 
@@ -156,9 +182,16 @@ def test_create_security_group_idempotent():
     spec = NebiusSecurityGroupSpec(vpc_id="vpc-1", name="sg-a")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/security-groups".format(TEST_BASE),
-                 json={"items": [{"id": "sg-existing", "name": "sg-a"}]})
-        post_marker = mock.post("{}/v1/security-groups".format(TEST_BASE),
+        mock.get("{}/vpc/v1/networks/vpc-1".format(TEST_BASE),
+                 json={"metadata": {"id": "vpc-1", "parentId": "proj-1"}})
+        mock.get("{}/vpc/v1/security-groups/get-by-name".format(TEST_BASE),
+                 json={"metadata": {"id": "sg-existing", "name": "sg-a"},
+                       "spec": {"networkId": "vpc-1"}})
+        mock.get("{}/vpc/v1/security-groups/sg-existing".format(TEST_BASE),
+                 json={"metadata": {"id": "sg-existing", "name": "sg-a"},
+                       "spec": {"networkId": "vpc-1"}})
+        mock.get("{}/vpc/v1/security-rules".format(TEST_BASE), json={})
+        post_marker = mock.post("{}/vpc/v1/security-groups".format(TEST_BASE),
                                 json={"id": "x"})
 
         sg = client.security_groups.create(spec=spec)
@@ -170,18 +203,18 @@ def test_create_security_group_idempotent():
 def test_register_ssh_key_idempotent():
     """
         ``ssh_keys.register`` returns an existing key of the same name.
+        Nebius has no SSH-key resource: the registry is client-side and
+        sends nothing.
     """
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/ssh-keys".format(TEST_BASE),
-                 json={"items": [{"id": "key-1", "name": "kp-a"}]})
-        post_marker = mock.post("{}/v1/ssh-keys".format(TEST_BASE),
-                                json={"id": "x"})
+        first = client.ssh_keys.register(name="kp-a",
+                                         public_key="ssh-rsa AAA")
 
         key = client.ssh_keys.register(name="kp-a", public_key="ssh-rsa AAA")
-        assert post_marker.called is False
-    assert key.id == "key-1"
+        assert mock.called is False
+    assert key.id == first.id
     return
 
 
@@ -192,9 +225,9 @@ def test_delete_unknown_id_is_no_op():
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.delete("{}/v1/vpcs/missing".format(TEST_BASE), status_code=404)
-        mock.delete("{}/v1/disks/missing".format(TEST_BASE), status_code=404)
-        mock.delete("{}/v1/ssh-keys/missing".format(TEST_BASE),
+        mock.get("{}/vpc/v1/networks/missing".format(TEST_BASE),
+                 status_code=404)
+        mock.delete("{}/compute/v1/disks/missing".format(TEST_BASE),
                     status_code=404)
 
         client.vpcs.delete(vpc_id="missing")
@@ -212,9 +245,8 @@ def test_create_disk_returns_task_handle():
                           size_bytes=10_000_000_000, type="ssd")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.post("{}/v1/disks".format(TEST_BASE),
-                  json={"resource": {"id": "disk-id", "name": "disk-a"},
-                        "operation_id": "op-disk-1"})
+        mock.post("{}/compute/v1/disks".format(TEST_BASE),
+                  json={"id": "op-disk-1", "resourceId": "disk-id"})
 
         disk, handle = client.disks.create(spec=spec)
 
@@ -225,23 +257,30 @@ def test_create_disk_returns_task_handle():
 
 def test_create_placement_group_with_infiniband():
     """
-        ``placement_groups.create`` carries the infiniband interconnect.
+        ``placement_groups.create`` carries the InfiniBand fabric
+        (``GpuClusterSpec.infiniband_fabric``).
     """
     client = make_client()
     spec = NebiusPlacementGroupSpec(parent_id="proj-1", name="pg-a",
-                                    interconnect="infiniband")
+                                    interconnect="infiniband",
+                                    infiniband_fabric="fabric-2")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/placement-groups".format(TEST_BASE),
-                 json={"items": []})
-        mock.post("{}/v1/placement-groups".format(TEST_BASE),
-                  json={"id": "pg-id", "name": "pg-a",
-                        "interconnect": "infiniband"})
+        register_done_operations(mock=mock)
+        mock.get("{}/compute/v1/gpu-clusters/get-by-name".format(TEST_BASE),
+                 status_code=404)
+        post = mock.post("{}/compute/v1/gpu-clusters".format(TEST_BASE),
+                         json={"id": "op-pg", "resourceId": "pg-id"})
+        mock.get("{}/compute/v1/gpu-clusters/pg-id".format(TEST_BASE),
+                 json={"metadata": {"id": "pg-id", "name": "pg-a"},
+                       "spec": {"infinibandFabric": "fabric-2"}})
 
         pg = client.placement_groups.create(spec=spec)
+        body = post.last_request.json()
 
     assert pg.id == "pg-id"
-    assert pg.interconnect == "infiniband"
+    assert body["spec"] == {"infinibandFabric": "fabric-2"}
+    assert pg.interconnect == "fabric-2"
     return
 
 
@@ -255,9 +294,11 @@ def test_launch_vm_returns_model_and_handle():
                         subnet_id="sub-1", image_id="img-1")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.post("{}/v1/instances".format(TEST_BASE),
-                  json={"resource": {"id": "vm-id", "name": "vm-a"},
-                        "operation_id": "op-vm-1"})
+        mock.get("{}/compute/v1/images/img-1".format(TEST_BASE),
+                 json={"metadata": {"id": "img-1"},
+                       "status": {"minDiskSizeBytes": "53687091200"}})
+        mock.post("{}/compute/v1/instances".format(TEST_BASE),
+                  json={"id": "op-vm-1", "resourceId": "vm-id"})
 
         vm, handle = client.vms.launch(spec=spec)
 
@@ -278,9 +319,9 @@ def test_launch_vm_rejects_unavailable_gpu_platform():
                         region_id="eu-north1")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/platforms".format(TEST_BASE),
-                 json={"items": [{"id": "gpu-h100-sxm"}]})
-        post_marker = mock.post("{}/v1/instances".format(TEST_BASE),
+        mock.get("{}/compute/v1/platforms".format(TEST_BASE),
+                 json={"items": [{"metadata": {"name": "gpu-h100-sxm"}}]})
+        post_marker = mock.post("{}/compute/v1/instances".format(TEST_BASE),
                                 json={"id": "x"})
 
         with testbase.raises(NebiusAcceleratorNotAvailableError):
@@ -296,7 +337,7 @@ def test_terminate_vm_idempotent_on_404():
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.delete("{}/v1/instances/gone".format(TEST_BASE),
+        mock.delete("{}/compute/v1/instances/gone".format(TEST_BASE),
                     status_code=404)
 
         handle = client.vms.terminate(vm_id="gone")
@@ -307,8 +348,8 @@ def test_terminate_vm_idempotent_on_404():
 
 def test_filesystem_and_mount_target_lifecycle():
     """
-        Create a shared filesystem then a mount target attaching it to a
-        subnet.
+        Create a shared filesystem; mount targets do not exist in Nebius
+        (a filesystem is attached to an instance), so creating one raises.
     """
     client = make_client()
     fs_spec = NebiusFilesystemSpec(parent_id="proj-1", name="fs-a",
@@ -317,40 +358,40 @@ def test_filesystem_and_mount_target_lifecycle():
                                     subnet_id="sub-1", mount_path="/shared")
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        mock.get("{}/v1/file-storages".format(TEST_BASE),
-                 json={"items": []})
-        mock.post("{}/v1/file-storages".format(TEST_BASE),
-                  json={"resource": {"id": "fs-id", "name": "fs-a"},
-                        "operation_id": "op-fs-1"})
-        mock.get("{}/v1/mount-targets".format(TEST_BASE),
-                 json={"items": []})
-        mock.post("{}/v1/mount-targets".format(TEST_BASE),
-                  json={"id": "mt-id", "filesystem_id": "fs-id",
-                        "subnet_id": "sub-1"})
+        mock.get("{}/compute/v1/filesystems/get-by-name".format(TEST_BASE),
+                 status_code=404)
+        mock.post("{}/compute/v1/filesystems".format(TEST_BASE),
+                  json={"id": "op-fs-1", "resourceId": "fs-id"})
 
         fs, fs_handle = client.filesystems.create(spec=fs_spec)
-        mount_target = client.mount_targets.create(spec=mt_spec)
+        with testbase.raises(NotImplementedError):
+            client.mount_targets.create(spec=mt_spec)
 
     assert fs.id == "fs-id"
     assert fs_handle.operation_id == "op-fs-1"
-    assert mount_target.id == "mt-id"
     return
 
 
 def test_apply_tags_translates_neutral_shape():
     """
         ``tags.apply`` translates the neutral tag shape into a labels dict
-        and PATCHes the resource.
+        and updates the resource (``PATCH /vpc/v1/networks``).
     """
     client = make_client()
     with rm_module.Mocker() as mock:
         register_token_exchange(mock=mock)
-        patch_marker = mock.patch("{}/v1/vpcs/vpc-1".format(TEST_BASE),
-                                  json={"id": "vpc-1"})
+        register_done_operations(mock=mock)
+        mock.get("{}/vpc/v1/networks/vpc-1".format(TEST_BASE),
+                 json={"metadata": {"id": "vpc-1", "resourceVersion": "4"},
+                       "spec": {}})
+        patch_marker = mock.patch("{}/vpc/v1/networks".format(TEST_BASE),
+                                  json={"id": "op-tag",
+                                        "resourceId": "vpc-1"})
 
         client.tags.apply(resource_type="vpc", resource_id="vpc-1",
                           tags=[{"env": "ci"}, {"team": "infra"}])
 
         body = patch_marker.last_request.json()
-        assert body["labels"] == {"env": "ci", "team": "infra"}
+        assert body["metadata"]["labels"] == {"env": "ci", "team": "infra"}
     return
+

@@ -19,10 +19,14 @@ from ccai.restclient.base.schemafield import Field
 
 class NebiusFilesystemSpec(SchemaObject):
     """
-        Request payload to create a Nebius native shared filesystem.
+        Request payload to create a Nebius shared filesystem
+        (``nebius.compute.v1.CreateFilesystemRequest``).  ``type`` is the
+        ``FilesystemSpec.type`` (``NETWORK_SSD``, ``NETWORK_HDD``, ``WEKA``,
+        ``VAST``); ``None`` sends ``NETWORK_SSD``.
     """
 
     parent_id = Field(str, required=True)
     name = Field(str, required=True)
     size_bytes = Field(int, required=True)
     labels = Field(Optional[dict], required=False, default=None)
+    type = Field(Optional[str], required=False, default=None)

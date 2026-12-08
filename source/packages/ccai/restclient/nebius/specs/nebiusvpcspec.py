@@ -19,7 +19,11 @@ from ccai.restclient.base.schemafield import Field
 
 class NebiusVpcSpec(SchemaObject):
     """
-        Request payload to create a Nebius VPC network.
+        Request payload to create a Nebius VPC network
+        (``nebius.vpc.v1.CreateNetworkRequest``).  A Nebius network takes its
+        private addresses from IP pools: ``ipv4_cidr_block`` becomes a private
+        IPv4 pool (``nebius.vpc.v1.Pool``, named ``<name>-pool``) that the
+        network references.
     """
 
     parent_id = Field(str, required=True)

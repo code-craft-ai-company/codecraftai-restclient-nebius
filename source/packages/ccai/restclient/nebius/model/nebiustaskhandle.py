@@ -55,10 +55,20 @@ class NebiusTaskHandle:
         resource that already existed, so there is no operation to poll) is
         complete from the start: :meth:`wait` returns the
         :class:`TaskResult` of that result without any request.
+
+        Nebius serves operations per service and resource collection
+        (``GET /compute/v1/instances/operations/{id}``,
+        ``GET /vpc/v1/networks/operations/{id}``, ...; there is no global
+        operations path in https://api.nebius.cloud/openapi.json).  A handle
+        that polls therefore carries the ``operations_leaf`` of the collection
+        whose call started the operation; every handle this client returns
+        does.
     """
 
     def __init__(self, *, operation_id: str, client: Any,
-                 result: Optional[NebiusOperationResult] = None) -> None:
+                 result: Optional[NebiusOperationResult] = None,
+                 operations_leaf: Optional[str] = None,
+                 resource_id: Optional[str] = None) -> None:
         """
             Initialize a Nebius task handle.
 
@@ -66,6 +76,11 @@ class NebiusTaskHandle:
             :param client: The owning :class:`NebiusClient` instance.
             :param result: Optional already-known result; when its status is
                 terminal the handle is complete and never polls.
+            :param operations_leaf: The operations path of the resource
+                collection that started the operation (e.g.
+                ``/compute/v1/instances/operations``).  Required to poll.
+            :param resource_id: The ``resourceId`` the starting call's
+                operation named, when known.
 
             :returns: ``None``.
 
@@ -79,7 +94,35 @@ class NebiusTaskHandle:
         self._operation_id = operation_id
         self._client = client
         self._last_result: Optional[NebiusOperationResult] = result
+        self._operations_leaf = operations_leaf
+        self._resource_id = resource_id
         return
+
+    @property
+    def operations_leaf(self) -> Optional[str]:
+        """
+            The operations path this handle polls, or ``None``.
+
+            :returns: The operations path, e.g.
+                ``/compute/v1/instances/operations``.
+        """
+        rtnval = self._operations_leaf
+        return rtnval
+
+    @property
+    def resource_id(self) -> Optional[str]:
+        """
+            The identifier of the resource the operation changes: the last
+            observed result's ``resource_id``, else the one the starting
+            call's operation named.
+
+            :returns: The resource identifier, or ``None``.
+        """
+        rtnval = self._resource_id
+        if self._last_result is not None and \
+                self._last_result.resource_id is not None:
+            rtnval = self._last_result.resource_id
+        return rtnval
 
     @property
     def operation_id(self) -> str:
@@ -133,9 +176,10 @@ class NebiusTaskHandle:
         """
             Request cancellation of the operation.
 
-            A no-op once the operation has reached a terminal state.  This
-            client does not implement operation cancellation against the
-            Nebius API, so cancelling a running operation is unsupported.
+            A no-op once the operation has reached a terminal state.  The
+            Nebius ``OperationService`` has only ``Get`` and ``List``
+            (nebius/common/v1/operation_service.proto), so cancelling a
+            running operation is unsupported.
 
             :param aspects: Behaviour control for the call.
 
@@ -164,8 +208,13 @@ class NebiusTaskHandle:
 
             :returns: A :class:`NebiusOperationResult`.
         """
-        result = self._client.get_operation(operation_id=self._operation_id,
-                                             aspects=aspects)
+        if self._operations_leaf is None:
+            result = self._client.get_operation(
+                operation_id=self._operation_id, aspects=aspects)
+        else:
+            result = self._client.get_operation(
+                operation_id=self._operation_id, aspects=aspects,
+                operations_leaf=self._operations_leaf)
         self._last_result = result
         return result
 
@@ -267,9 +316,13 @@ class NebiusTaskHandle:
         if state == TaskState.FAILED:
             error_value = result.error
 
+        resource_id = result.resource_id
+        if resource_id is None:
+            resource_id = self._resource_id
+
         payload = None
-        if result.resource_id is not None:
-            payload = {"resource_id": result.resource_id}
+        if resource_id is not None:
+            payload = {"resource_id": resource_id}
 
         rtnval = TaskResult(task_id=self._operation_id, state=state,
                             error=error_value, payload=payload)
